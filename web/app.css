@@ -55,6 +55,77 @@ body::before {
     radial-gradient(800px 500px at 100% 0%, rgba(79, 216, 255, .07), transparent 70%),
     radial-gradient(900px 600px at 0% 100%, rgba(139, 123, 255, .08), transparent 70%);
 }
+
+/* Между фоном страницы и содержимым баннера и каталога (z-index: 2). */
+.ambient {
+  --snow-color: #e7efff;
+  --rain-color: #9ac9ff;
+  --star-color: #e8e2ff;
+  position: fixed; inset: 0; z-index: 1; overflow: hidden; pointer-events: none;
+}
+:root[data-theme="light"] .ambient {
+  --snow-color: #596da7;
+  --rain-color: #527cb2;
+  --star-color: #6661ac;
+}
+.ambient > span {
+  position: absolute; left: var(--x); top: 0;
+  animation: var(--flight) var(--duration) linear var(--delay) infinite;
+}
+.ambient[data-effect="snow"] > span {
+  --flight: ambient-snow;
+  --drift: calc(60px * var(--size) - 24px);
+  top: -10px; width: calc(2px + 4px * var(--size)); aspect-ratio: 1;
+  border-radius: 50%; background: var(--snow-color);
+  opacity: calc(.26 + .34 * var(--size));
+}
+.ambient[data-effect="snow"] > span:nth-child(5n) {
+  width: 9px;
+  background: linear-gradient(var(--snow-color), var(--snow-color)) center / 1px 100% no-repeat,
+              linear-gradient(var(--snow-color), var(--snow-color)) center / 100% 1px no-repeat;
+}
+.ambient:is([data-effect="rain"], [data-effect="storm"]) > span {
+  --flight: ambient-rain;
+  top: -54px; left: calc(var(--x) * 1.17);
+  width: 1px; height: calc(17px + 30px * var(--size));
+  background: linear-gradient(transparent, var(--rain-color));
+  opacity: calc(.15 + .35 * var(--size));
+}
+.ambient[data-effect="storm"]::after {
+  content: ""; position: absolute; inset: 0;
+  background: radial-gradient(ellipse at 75% 0%, var(--rain-color), transparent 65%);
+  animation: ambient-storm 17s ease-in-out -10s infinite;
+}
+.ambient[data-effect="stars"] > span {
+  --flight: ambient-star;
+  top: var(--y); left: calc(var(--x) * .8);
+  width: calc(40px + 45px * var(--size)); height: 2px;
+  border-radius: 100%; background: linear-gradient(90deg, transparent, var(--star-color));
+}
+.ambient[data-effect="stars"] > span:first-child { animation-delay: -1s; }
+.ambient[data-effect="stars"] > span::after {
+  content: ""; position: absolute; right: 0; top: -1px; width: 4px; height: 4px;
+  border-radius: 50%; background: var(--star-color);
+}
+.ambient.paused > span, .ambient.paused::after { animation-play-state: paused; }
+@keyframes ambient-snow {
+  to { transform: translate3d(var(--drift), calc(100vh + 36px), 0) rotate(165deg); }
+}
+@keyframes ambient-rain {
+  from { transform: rotate(12deg); }
+  to { transform: translate3d(-17vw, calc(100vh + 66px), 0) rotate(12deg); }
+}
+@keyframes ambient-storm {
+  0%, 62%, 78%, 100% { opacity: 0; }
+  71% { opacity: .16; }
+}
+@keyframes ambient-star {
+  0% { opacity: 0; transform: rotate(28deg); }
+  6% { opacity: .75; }
+  21%, 100% { opacity: 0; transform: translate3d(27vw, 22vh, 0) rotate(28deg); }
+}
+@media (prefers-reduced-motion: reduce) { .ambient { display: none; } }
+
 button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
 input, textarea { font: inherit; color: inherit; user-select: text; }
 .hidden { display: none !important; }
@@ -857,6 +928,7 @@ body:not(.v-all) .main { padding-top: 84px; }
 .s-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--card2); border: 1px solid var(--line2); }
 .s-seg button { padding: 8px 16px; border-radius: 9px; font-weight: 600; color: var(--muted); transition: background .2s, color .2s; }
 .s-seg button.on { color: var(--text); background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.ambient-options { flex-wrap: wrap; }
 .s-note { margin: 0 0 12px; font-size: 13px; color: var(--muted); line-height: 1.5; }
 .snaps { display: flex; flex-direction: column; gap: 6px; }
 .snap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 12px; background: var(--card2); border: 1px solid var(--line); font-size: 13.5px; color: var(--muted); }

@@ -2360,7 +2360,7 @@ function achPanel(delay) {
       </div>`).join('')}</div></div>`;
 }
 
-/* ================= настройки: тема, цвет, резервная копия, экскурсия ================= */
+/* ================= настройки ================= */
 // раньше это жило в конце «Статистики», где его никто не находил
 const settingsM = $('#settings');
 function openSettings() {
@@ -2384,6 +2384,10 @@ function renderSettings() {
   body.innerHTML = `<h2>Настройки</h2>
     <section class="s-sec"><h4>Тема</h4><div class="s-seg">
       <button data-theme-set="dark" class="${theme === 'dark' ? 'on' : ''}">🌙 Тёмная</button><button data-theme-set="light" class="${theme === 'light' ? 'on' : ''}">☀️ Светлая</button></div></section>
+    <section class="s-sec"><h4 id="ambient-label">Анимация фона</h4>
+      <div class="s-seg ambient-options" role="group" aria-labelledby="ambient-label">
+        ${AMBIENT.map(({ id, name }) => `<button type="button" data-ambient="${id}">${name}</button>`).join('')}
+      </div></section>
     ${window.KinoraSync ? KinoraSync.html() : ''}
     <section class="s-sec">${accentPanel()}</section>
     ${window.KinoraTG ? KinoraTG.settingsHTML() : ''}
@@ -2391,6 +2395,19 @@ function renderSettings() {
     ${snapsHTML()}
     <section class="s-sec"><h4>Справка</h4><button class="btn" data-s="tour">Пройти экскурсию по Kinora</button></section>`;
   $$('[data-theme-set]', body).forEach(b => b.onclick = e => { setTheme(b.dataset.themeSet, e); setTimeout(renderSettings, 50); });
+  const ambientButtons = $$('[data-ambient]', body);
+  const paintAmbient = () => ambientButtons.forEach(b => {
+    const active = b.dataset.ambient === ambient.dataset.effect;
+    b.classList.toggle('on', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+  paintAmbient();
+  ambientButtons.forEach(b => b.onclick = () => {
+    if (b.dataset.ambient === ambient.dataset.effect) return;
+    setAmbient(b.dataset.ambient);
+    keep('kc_ambient', ambient.dataset.effect);
+    paintAmbient();
+  });
   $('[data-s="tour"]', body).onclick = () => { closeSettings(); startTour(); };
   $$('[data-snap]', body).forEach(b => b.onclick = () => restoreSnapshot(+b.dataset.snap));
   wireBackup(body);
@@ -3868,6 +3885,37 @@ function syncThemeColor() {
 }
 document.documentElement.dataset.theme = load('kc_theme', 'dark');
 syncThemeColor();
+
+/* ================= анимация фона ================= */
+const AMBIENT = [
+  { id: 'none', name: 'Обычный' },
+  { id: 'snow', name: 'Снег', count: 36, duration: 10, spread: 10 },
+  { id: 'rain', name: 'Дождь', count: 44, duration: 1.1, spread: .8 },
+  { id: 'storm', name: 'Гроза', count: 54, duration: .8, spread: .7 },
+  { id: 'stars', name: 'Падающие звёзды', count: 12, duration: 10, spread: 7 },
+];
+const ambient = document.createElement('div');
+ambient.className = 'ambient';
+ambient.setAttribute('aria-hidden', 'true');
+function setAmbient(id) {
+  const effect = AMBIENT.find(e => e.id === id) || AMBIENT[0];
+  const count = effect.count || 0;
+  ambient.dataset.effect = effect.id;
+  ambient.hidden = !count;
+  ambient.replaceChildren(...Array.from({ length: count }, (_, i) => {
+    const particle = document.createElement('span');
+    const duration = effect.duration + Math.random() * effect.spread;
+    particle.style.setProperty('--x', `${(i + Math.random()) / count * 100}%`);
+    particle.style.setProperty('--y', `${Math.random() * 62}%`);
+    particle.style.setProperty('--size', Math.random().toFixed(3));
+    particle.style.setProperty('--duration', `${duration}s`);
+    particle.style.setProperty('--delay', `${-duration * Math.random()}s`);
+    return particle;
+  }));
+}
+setAmbient(load('kc_ambient', 'none'));
+document.body.prepend(ambient);
+document.addEventListener('visibilitychange', () => ambient.classList.toggle('paused', document.hidden));
 
 /* ================= цвет оформления ================= */
 // a/a2 — акцент в тёмной теме, la/la2 — в светлой (темнее, чтобы читалось на белом), g — градиент кнопок и полосок
