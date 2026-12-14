@@ -3897,6 +3897,1178 @@ const AMBIENT = [
 const ambient = document.createElement('div');
 ambient.className = 'ambient';
 ambient.setAttribute('aria-hidden', 'true');
+
+// реалистичные сугробы у нижнего края экрана и интерактивный снеговик справа при эффекте «Снег»
+const snowDrift = (() => {
+  const CANVAS_H = 196, STEP = 4, MAX_PARTICLES = 260;
+  const ACTIONS = ['jump', 'snowball', 'dance', 'sneeze', 'squish'];
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'snow-drift';
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.hidden = true;
+  const ctx = canvas.getContext('2d');
+
+  const hitBtn = document.createElement('button');
+  hitBtn.type = 'button';
+  hitBtn.className = 'snow-man-hit';
+  hitBtn.setAttribute('aria-label', 'Снеговик');
+  hitBtn.title = 'Нажми на снеговика';
+  hitBtn.hidden = true;
+
+  const seedA = Math.random() * 6.28, seedB = Math.random() * 6.28, seedC = Math.random() * 6.28;
+  let w = 0, dpr = 1, cols = 0;
+  let heights = new Float32Array(0), caps = new Float32Array(0), backH = new Float32Array(0);
+  let particles = [], flakes = [], snowballs = [], pops = [];
+  let active = false, paused = document.hidden, raf = 0, lastT = 0, dropCarry = 0, phase = 0;
+  const ptr = { x: 0, y: 0, ok: false, t: 0, clientX: 0, clientY: 0, seen: false };
+
+  // мелкая зернистая текстура снега (создаётся один раз на скрытом canvas)
+  function makeGrainPattern(light) {
+    const p = document.createElement('canvas');
+    p.width = 64; p.height = 64;
+    const g = p.getContext('2d');
+    if (!g) return null;
+    for (let i = 0; i < 160; i++) {
+      const x = (i * 37 + (i % 7) * 11) % 64;
+      const y = (i * 53 + (i % 5) * 13) % 64;
+      const bright = i % 3 !== 0;
+      g.fillStyle = bright
+        ? (light ? 'rgba(255, 255, 255, .45)' : 'rgba(255, 255, 255, .36)')
+        : (light ? 'rgba(120, 145, 200, .14)' : 'rgba(130, 165, 225, .18)');
+      g.fillRect(x, y, i % 5 === 0 ? 2 : 1, 1);
+    }
+    return ctx ? ctx.createPattern(p, 'repeat') : null;
+  }
+  const grainDark = makeGrainPattern(false);
+  const grainLight = makeGrainPattern(true);
+
+  const sm = {
+    x: 0, scale: 0.96, baseH: 14, intro: 0, hover: 0, hovering: false,
+    lookX: 0, lookY: 0,
+    blinkTimer: 2.8, blinkLeft: 0,
+    act: null, actT: 0, actDur: 1.3, nextAct: 0,
+    didRelease: false,
+    lastHitX: -1, lastHitB: -1, lastHitS: -1,
+  };
+
+  function currentWind() {
+    return Math.sin(phase * 0.34) * 20 + Math.sin(phase * 0.87) * 9;
+  }
+
+  function buildCaps() {
+    const base = w <= 1000 ? 34 : 54;
+    caps = new Float32Array(cols);
+    const denom = Math.max(1, cols - 1);
+    for (let i = 0; i < cols; i++) {
+      const u = i / denom;
+      const hill = 1
+        + 0.17 * Math.sin(u * Math.PI * 3 + seedA)
+        + 0.11 * Math.sin(u * Math.PI * 7 + seedB)
+        + 0.06 * Math.cos(u * Math.PI * 13 + seedC);
+      const corners = 1 + 0.16 * Math.pow(2 * u - 1, 4);
+      caps[i] = Math.max(20, Math.min(76, base * hill * corners));
+    }
+  }
+
+  function initFlakes() {
+    const target = Math.max(28, Math.min(64, Math.round(w / 26)));
+    flakes = Array.from({ length: target }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * CANVAS_H,
+      z: 0.35 + Math.random() * 0.65,
+      r: 0.9 + Math.random() * 2.1,
+      speed: 20 + Math.random() * 34,
+      wobble: Math.random() * 6.28,
+      alpha: 0.35 + Math.random() * 0.55,
+    }));
+  }
+
+  function placeSnowman() {
+    sm.scale = w <= 640 ? 0.72 : w <= 1000 ? 0.85 : 0.96;
+    // на ПК отступаем левее кнопки «Наверх» (.up-btn: right 24px, width 48px)
+    sm.x = w <= 640 ? Math.max(46, w - 50) : w <= 1000 ? Math.max(60, w - 74) : Math.max(80, w - 126);
+  }
+
+  function syncHitbox(force) {
+    if (!active) return;
+    const hitW = Math.round(80 * sm.scale);
+    const hitH = Math.round(124 * sm.scale);
+    const left = Math.round(sm.x - hitW / 2);
+    const bottom = Math.max(0, Math.round(sm.baseH * 0.72));
+    if (!force && Math.abs(left - sm.lastHitX) < 2 && Math.abs(bottom - sm.lastHitB) < 2 && sm.scale === sm.lastHitS) return;
+    sm.lastHitX = left; sm.lastHitB = bottom; sm.lastHitS = sm.scale;
+    hitBtn.style.left = left + 'px';
+    hitBtn.style.bottom = bottom + 'px';
+    hitBtn.style.width = hitW + 'px';
+    hitBtn.style.height = hitH + 'px';
+  }
+
+  function seedSnowmanMound() {
+    if (!cols) return;
+    const c = Math.round(sm.x / STEP);
+    const rad = Math.round(16 * sm.scale);
+    for (let j = Math.max(0, c - rad); j <= Math.min(cols - 1, c + rad); j++) {
+      const d = (j - c) / (rad + 0.5);
+      const h = (14 + 4 * sm.scale) * Math.exp(-d * d * 2.2);
+      if (heights[j] < h) heights[j] = h;
+    }
+  }
+
+  function resize() {
+    const newW = Math.max(1, Math.round(document.documentElement.clientWidth || innerWidth));
+    const newDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const newCols = Math.max(2, Math.ceil(newW / STEP) + 1);
+    if (heights.length && newCols !== cols) {
+      const next = new Float32Array(newCols);
+      const scale = (cols - 1) / (newCols - 1);
+      for (let i = 0; i < newCols; i++) {
+        const pos = i * scale, idx = Math.floor(pos), frac = pos - idx;
+        next[i] = heights[idx] * (1 - frac) + heights[Math.min(cols - 1, idx + 1)] * frac;
+      }
+      heights = next;
+    } else if (!heights.length) {
+      heights = new Float32Array(newCols);
+    }
+    w = newW; dpr = newDpr; cols = newCols;
+    backH = new Float32Array(cols);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(CANVAS_H * dpr);
+    buildCaps();
+    placeSnowman();
+    if (!flakes.length) initFlakes();
+    syncHitbox(true);
+  }
+
+  function deposit(col, rad, amt, overCap) {
+    for (let j = Math.max(0, col - rad); j <= Math.min(cols - 1, col + rad); j++) {
+      const d = (j - col) / (rad + 0.5);
+      const cap = overCap ? caps[j] * overCap : caps[j];
+      const room = Math.max(0, 1 - heights[j] / cap);
+      if (room > 0.005) heights[j] += amt * Math.exp(-d * d * 2.1) * room;
+    }
+  }
+
+  function spawnParticle(kind, x, y, vx, vy, r, a, maxLife) {
+    if (particles.length >= MAX_PARTICLES) return;
+    particles.push({ kind, x, y, vx, vy, r, a, life: 0, maxLife, seed: Math.random() * 10 });
+  }
+
+  function spawnBurst(x, y, vx, vy, power) {
+    // мягкое облачко снежной пыли
+    if (Math.random() < 0.34) {
+      spawnParticle(
+        'mist',
+        x + (Math.random() - 0.5) * 10,
+        y,
+        vx * 0.16 + (Math.random() - 0.5) * 35,
+        vy * 0.08 - (18 + Math.random() * 32 + power * 14),
+        6 + Math.random() * 7 + power * 3,
+        0.26 + Math.random() * 0.18,
+        0.55 + Math.random() * 0.45
+      );
+    }
+    // хрустящие снежинки и комочки
+    const cvx = Math.max(-460, Math.min(460, vx));
+    const cvy = Math.max(-340, Math.min(180, vy));
+    spawnParticle(
+      'grain',
+      x + (Math.random() - 0.5) * 8,
+      y,
+      cvx * 0.24 + (Math.random() - 0.5) * (90 + power * 45),
+      cvy * 0.14 - (44 + Math.random() * 98 + power * 32),
+      1.1 + Math.random() * 2.5,
+      0.7 + Math.random() * 0.3,
+      0.5 + Math.random() * 0.6
+    );
+  }
+
+  function spawnPop(x, y, text) {
+    pops.push({ x, y, vx: (Math.random() - 0.5) * 16, vy: -36 - Math.random() * 14, text, life: 0, maxLife: 1.15 });
+  }
+
+  function triggerSnowman() {
+    if (!active || document.querySelector('.modal.open')) return;
+    const act = ACTIONS[sm.nextAct % ACTIONS.length];
+    sm.nextAct++;
+    sm.act = act;
+    sm.actT = 0;
+    sm.didRelease = false;
+    sm.actDur = act === 'dance' ? 1.55 : act === 'sneeze' ? 1.35 : act === 'snowball' ? 1.2 : 1.28;
+
+    const sy = CANVAS_H - sm.baseH * 0.72;
+    const topY = sy - 102 * sm.scale;
+    const label = { jump: 'Ура! ✨', snowball: 'Лови! ❄', dance: '♪ ♫', sneeze: 'Апчхи!', squish: 'Ой! ♥' }[act];
+    spawnPop(sm.x + (Math.random() - 0.5) * 14, topY, label);
+
+    for (let i = 0; i < 12; i++) {
+      const ang = (Math.PI * 2 * i) / 12 + Math.random() * 0.3;
+      spawnParticle(
+        'grain',
+        sm.x + Math.cos(ang) * 14 * sm.scale,
+        sy - 56 * sm.scale + Math.sin(ang) * 18 * sm.scale,
+        Math.cos(ang) * (55 + Math.random() * 65),
+        Math.sin(ang) * (45 + Math.random() * 50) - 45,
+        1.4 + Math.random() * 2.2,
+        0.85,
+        0.55 + Math.random() * 0.45
+      );
+    }
+  }
+
+  function accumulate(dt) {
+    const wind = currentWind();
+
+    // падающие снежинки физически садятся в сугроб в месте касания
+    for (let i = 0; i < flakes.length; i++) {
+      const f = flakes[i];
+      f.y += f.speed * (0.55 + f.z * 0.65) * dt;
+      f.x += (wind * (0.35 + f.z * 0.65) + Math.sin(phase * 2.1 + f.wobble) * 14) * dt;
+      if (f.x < -8) f.x += w + 16;
+      else if (f.x > w + 8) f.x -= w + 16;
+      const col = Math.max(0, Math.min(cols - 1, Math.round(f.x / STEP)));
+      if (f.y >= CANVAS_H - heights[col]) {
+        deposit(col, 2 + Math.floor(f.r), 0.28 + f.r * 0.16);
+        f.y = -4 - Math.random() * 14;
+        f.x = Math.random() * w;
+      }
+    }
+
+    // ровное фоновое наметание по всей ширине
+    dropCarry += cols * dt * 0.42;
+    const count = Math.floor(dropCarry);
+    dropCarry -= count;
+    for (let n = 0; n < count; n++) {
+      deposit(Math.floor(Math.random() * cols), 2 + Math.floor(Math.random() * 4), 0.36 + Math.random() * 0.42);
+    }
+
+    // естественное осыпание крутых склонов
+    const maxSlope = 1.55;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < cols - 1; i++) {
+        const diff = heights[i] - heights[i + 1];
+        if (diff > maxSlope) {
+          const shift = (diff - maxSlope) * 0.3;
+          heights[i] -= shift; heights[i + 1] += shift;
+        } else if (diff < -maxSlope) {
+          const shift = (-diff - maxSlope) * 0.3;
+          heights[i] += shift; heights[i + 1] -= shift;
+        }
+      }
+    }
+
+    // мягкий дальний слой сугроба для объёма (уходит на нет в расчищенных местах)
+    for (let i = 0; i < cols; i++) {
+      const l = heights[Math.max(0, i - 4)], r = heights[Math.min(cols - 1, i + 4)];
+      const local = heights[i];
+      backH[i] = local > 1.2 ? Math.min(caps[i] * 1.12, Math.max(local, (l + local + r) / 3 + 4.5 * Math.min(1, local / 14))) : 0;
+    }
+  }
+
+  function sweep(x0, y0, x1, y1, vx, vy) {
+    if (!active || !cols || document.querySelector('.modal.open')) return;
+    const rect = canvas.getBoundingClientRect();
+    if (y0 < rect.top && y1 < rect.top) return;
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const radius = 32 + Math.min(22, dist * 0.32);
+    const steps = Math.max(1, Math.ceil(dist / 6));
+    let totalRemoved = 0;
+
+    for (let s = 1; s <= steps; s++) {
+      const k = s / steps;
+      const sx = x0 + (x1 - x0) * k - rect.left;
+      const sy = y0 + (y1 - y0) * k;
+      const ch = rect.bottom - sy;
+      if (ch - radius > 95) continue;
+      const iMin = Math.max(0, Math.floor((sx - radius) / STEP));
+      const iMax = Math.min(cols - 1, Math.ceil((sx + radius) / STEP));
+      for (let i = iMin; i <= iMax; i++) {
+        const dx = i * STEP - sx;
+        const r2 = radius * radius - dx * dx;
+        if (r2 <= 0) continue;
+        const dy = Math.sqrt(r2);
+        const target = Math.max(0, ch - dy * 0.92);
+        if (heights[i] > target) {
+          const removed = heights[i] - target;
+          heights[i] = target < 0.35 ? 0 : target;
+          totalRemoved += removed;
+          if (Math.random() < Math.min(0.7, removed * 0.09)) {
+            const py = CANVAS_H - Math.max(2, target + Math.random() * Math.min(removed, 16));
+            spawnBurst(i * STEP, py, vx, vy, Math.min(1.6, removed / 18));
+          }
+        } else if (dist > 10 && heights[i] > 5 && ch - heights[i] > 0 && ch - heights[i] < 24 && Math.random() < 0.025) {
+          // лёгкий порыв воздуха от быстрого курсора над сугробом поднимает пару снежинок
+          spawnParticle('grain', i * STEP, CANVAS_H - heights[i] - 1, vx * 0.14 + (Math.random() - 0.5) * 35, -24 - Math.random() * 36, 1.1 + Math.random() * 1.4, 0.7, 0.45 + Math.random() * 0.3);
+        }
+      }
+    }
+
+    if (totalRemoved > 2 && Math.abs(vx) > 25) {
+      const dir = vx > 0 ? 1 : -1;
+      const pushCol = Math.round((x1 - rect.left + dir * (radius * 1.05)) / STEP);
+      const pushAmt = Math.min(2.8, totalRemoved * 0.016);
+      deposit(pushCol, 2, pushAmt, 1.15);
+    }
+  }
+
+  function updateSnowman(dt) {
+    sm.intro = Math.min(1, sm.intro + dt * 1.45);
+    sm.hover += ((sm.hovering ? 1 : 0) - sm.hover) * Math.min(1, dt * 10);
+
+    // мягко следим за высотой сугроба под снеговиком
+    const smCol = Math.max(0, Math.min(cols - 1, Math.round(sm.x / STEP)));
+    let avgH = 0, cnt = 0;
+    for (let j = Math.max(0, smCol - 5); j <= Math.min(cols - 1, smCol + 5); j++) { avgH += heights[j]; cnt++; }
+    const targetBase = Math.max(6, cnt ? avgH / cnt : 10);
+    sm.baseH += (targetBase - sm.baseH) * Math.min(1, dt * 6);
+    syncHitbox(false);
+
+    // взгляд снеговика плавно тянется к курсору
+    let tx = 0, ty = 0;
+    if (ptr.seen) {
+      const rect = canvas.getBoundingClientRect();
+      const headX = rect.left + sm.x;
+      const headY = rect.bottom - sm.baseH * 0.72 - 82 * sm.scale;
+      const dx = ptr.clientX - headX, dy = ptr.clientY - headY;
+      const d = Math.hypot(dx, dy) || 1;
+      const pull = Math.min(1, d / 160);
+      tx = (dx / d) * 1.7 * pull;
+      ty = (dy / d) * 1.1 * pull;
+    }
+    sm.lookX += (tx - sm.lookX) * Math.min(1, dt * 9);
+    sm.lookY += (ty - sm.lookY) * Math.min(1, dt * 9);
+
+    // естественное моргание
+    if (sm.blinkLeft > 0) {
+      sm.blinkLeft -= dt;
+    } else {
+      sm.blinkTimer -= dt;
+      if (sm.blinkTimer <= 0) {
+        sm.blinkLeft = 0.13;
+        sm.blinkTimer = 3.2 + Math.random() * 2.8;
+      }
+    }
+
+    // прогресс текущей реакции
+    if (sm.act) {
+      sm.actT += dt;
+      const p = sm.actT / sm.actDur;
+      const sy = CANVAS_H - sm.baseH * 0.72;
+      if (sm.act === 'snowball' && !sm.didRelease && p >= 0.28) {
+        sm.didRelease = true;
+        const distLeft = Math.min(w * 0.52, 220 + Math.random() * 190);
+        snowballs.push({
+          x: sm.x - 24 * sm.scale,
+          y: sy - 64 * sm.scale,
+          vx: -distLeft * 1.25,
+          vy: -135 - Math.random() * 45,
+          r: 6.2 * sm.scale,
+          rot: 0,
+        });
+      }
+      if (sm.act === 'sneeze' && !sm.didRelease && p >= 0.34) {
+        sm.didRelease = true;
+        const noseX = sm.x - 13 * sm.scale, noseY = sy - 80 * sm.scale;
+        for (let i = 0; i < 20; i++) {
+          spawnBurst(noseX, noseY, -240 - Math.random() * 220, -40 + (Math.random() - 0.5) * 120, 1.2);
+        }
+      }
+      if (sm.actT >= sm.actDur) { sm.act = null; sm.actT = 0; }
+    }
+  }
+
+  function updateParticles(dt) {
+    const wind = currentWind();
+    if (particles.length) {
+      const dragX = Math.pow(0.26, dt), dragY = Math.pow(0.68, dt);
+      let write = 0;
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        p.life += dt;
+        if (p.life >= p.maxLife || p.y > CANVAS_H + 12) continue;
+        if (p.kind === 'mist') {
+          p.vx = p.vx * Math.pow(0.22, dt) + wind * 0.55 * dt;
+          p.vy = p.vy * Math.pow(0.35, dt) - 8 * dt;
+          p.r += 11 * dt;
+        } else {
+          p.vx = p.vx * dragX + (wind * 0.6 + Math.sin(p.life * 13 + p.seed) * 18) * dt;
+          p.vy = p.vy * dragY + 260 * dt;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        // падающая обратно крупинка мягко оседает в сугроб
+        if (p.kind === 'grain' && p.vy > 30 && p.life > 0.16 && p.x >= 0 && p.x <= w) {
+          const col = Math.max(0, Math.min(cols - 1, Math.round(p.x / STEP)));
+          if (p.y >= CANVAS_H - heights[col]) {
+            deposit(col, 1, 0.16, 1.05);
+            continue;
+          }
+        }
+        particles[write++] = p;
+      }
+      particles.length = write;
+    }
+
+    // полёт и шлепок снежков, брошенных снеговиком
+    if (snowballs.length) {
+      let write = 0;
+      for (let i = 0; i < snowballs.length; i++) {
+        const b = snowballs[i];
+        b.vy += 390 * dt;
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        b.rot -= 8 * dt;
+        if (Math.random() < 0.6) spawnParticle('grain', b.x, b.y, -b.vx * 0.08 + (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, 1.3, 0.6, 0.25);
+        const col = Math.max(0, Math.min(cols - 1, Math.round(b.x / STEP)));
+        if (b.x < -20 || b.x > w + 20) continue;
+        if (b.y >= CANVAS_H - heights[col] - b.r * 0.4) {
+          deposit(col, 4, 5.5, 1.15);
+          for (let k = 0; k < 18; k++) spawnBurst(b.x, Math.min(CANVAS_H - 4, b.y), (Math.random() - 0.5) * 260, -80 - Math.random() * 140, 1.35);
+          continue;
+        }
+        snowballs[write++] = b;
+      }
+      snowballs.length = write;
+    }
+
+    if (pops.length) {
+      let write = 0;
+      for (let i = 0; i < pops.length; i++) {
+        const p = pops[i];
+        p.life += dt;
+        if (p.life >= p.maxLife) continue;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy *= Math.pow(0.45, dt);
+        pops[write++] = p;
+      }
+      pops.length = write;
+    }
+  }
+
+  function drawSnowball(cx, cy, rx, ry, light) {
+    const grad = ctx.createRadialGradient(cx - rx * 0.34, cy - ry * 0.36, rx * 0.12, cx, cy, Math.max(rx, ry) * 1.08);
+    if (light) {
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.55, '#eef4ff');
+      grad.addColorStop(0.86, '#cad9f4');
+      grad.addColorStop(1, '#9fb6de');
+    } else {
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.52, '#e6f0ff');
+      grad.addColorStop(0.85, '#b8ceef');
+      grad.addColorStop(1, '#8fa9d6');
+    }
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.lineWidth = light ? 1 : 0.85;
+    ctx.strokeStyle = light ? 'rgba(89, 109, 167, .28)' : 'rgba(255, 255, 255, .45)';
+    ctx.stroke();
+  }
+
+  function drawTwigArm(side, angle, light) {
+    ctx.save();
+    ctx.translate(side * 16.5, -55);
+    ctx.rotate(angle);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#6c462c';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(side * 12, -2, side * 23, -11);
+    ctx.moveTo(side * 16, -6);
+    ctx.lineTo(side * 22, -16);
+    ctx.moveTo(side * 17, -7);
+    ctx.lineTo(side * 26, -7);
+    ctx.stroke();
+    // тонкий светлый блик снега на веточке
+    ctx.strokeStyle = light ? 'rgba(255,255,255,.75)' : 'rgba(235,244,255,.55)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(side * 4, -1.6);
+    ctx.lineTo(side * 13, -5);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawSnowman(light) {
+    if (!w || sm.intro <= 0.01) return;
+    // пружинистое появление при включении снега
+    const tIn = sm.intro;
+    const popScale = tIn < 1 ? 1 + Math.sin(tIn * Math.PI * 1.45) * 0.14 * (1 - tIn) : 1;
+    const rise = (1 - Math.min(1, tIn)) * 55;
+
+    let sx = 1, sy = 1, jumpY = 0, lean = Math.sin(phase * 1.4) * 0.028;
+    let headRot = 0, headY = 0, hatX = 0, hatY = 0, hatRot = -0.11;
+    let armL = Math.sin(phase * 1.7) * 0.07, armR = -Math.sin(phase * 1.7) * 0.07;
+    let face = 'normal', noseWag = 0, scarfWave = 0;
+
+    // дружелюбная реакция на наведение курсора
+    if (sm.hover > 0.02 && !sm.act) {
+      armR -= sm.hover * (0.48 + Math.sin(phase * 10) * 0.24);
+      lean += sm.hover * 0.04;
+    }
+
+    if (sm.act) {
+      const p = Math.min(1, sm.actT / sm.actDur);
+      if (sm.act === 'jump') {
+        face = 'happy';
+        if (p < 0.16) {
+          const k = p / 0.16;
+          sx = 1 + 0.16 * k; sy = 1 - 0.16 * k;
+        } else if (p < 0.72) {
+          const k = (p - 0.16) / 0.56;
+          const arc = Math.sin(k * Math.PI);
+          jumpY = arc * 30;
+          sx = 1 - 0.08 * arc; sy = 1 + 0.1 * arc;
+          hatY = -arc * 32;
+          hatRot = -0.11 + k * Math.PI * 2;
+          armL = 0.65 * arc; armR = -0.65 * arc;
+          scarfWave = arc * 8;
+        } else {
+          const k = (p - 0.72) / 0.28;
+          const b = Math.sin(k * Math.PI);
+          sx = 1 + 0.12 * b; sy = 1 - 0.11 * b;
+        }
+      } else if (sm.act === 'snowball') {
+        face = p < 0.3 ? 'cheeky' : 'happy';
+        if (p < 0.28) {
+          const k = p / 0.28;
+          lean = 0.15 * k;
+          armL = -0.85 * k;
+          armR = -0.25 * k;
+        } else if (p < 0.52) {
+          const k = (p - 0.28) / 0.24;
+          lean = 0.15 - 0.32 * k;
+          armL = -0.85 + 1.65 * k;
+          hatRot = -0.11 - 0.15 * k;
+        } else {
+          const k = 1 - (p - 0.52) / 0.48;
+          lean = -0.17 * k;
+          armL = 0.8 * k;
+        }
+      } else if (sm.act === 'dance') {
+        face = 'happy';
+        const env = Math.sin(p * Math.PI);
+        const beat = Math.sin(p * Math.PI * 6);
+        lean = beat * 0.13 * env;
+        headRot = -beat * 0.16 * env;
+        jumpY = Math.abs(beat) * 7 * env;
+        sx = 1 + Math.abs(beat) * 0.06 * env;
+        sy = 1 - Math.abs(beat) * 0.05 * env;
+        armL = (0.35 + beat * 0.55) * env;
+        armR = (-0.35 + beat * 0.55) * env;
+        hatY = -Math.abs(beat) * 6 * env;
+        scarfWave = beat * 9 * env;
+      } else if (sm.act === 'sneeze') {
+        if (p < 0.34) {
+          const k = p / 0.34;
+          face = 'squeeze';
+          lean = 0.16 * k;
+          headRot = 0.2 * k;
+          sx = 0.96; sy = 1.06 * k + (1 - k);
+          armL = -0.3 * k; armR = 0.3 * k;
+        } else if (p < 0.65) {
+          const k = (p - 0.34) / 0.31;
+          const snap = Math.sin(k * Math.PI);
+          face = 'shock';
+          lean = -0.24 * snap;
+          headRot = -0.28 * snap;
+          hatY = -20 * snap;
+          hatX = 8 * snap;
+          hatRot = -0.11 + 0.55 * snap;
+          noseWag = Math.sin(k * Math.PI * 5) * 0.35;
+          sx = 1 + 0.1 * snap; sy = 1 - 0.09 * snap;
+        } else {
+          face = 'cheeky';
+          const k = 1 - (p - 0.65) / 0.35;
+          headRot = -0.06 * k;
+        }
+      } else if (sm.act === 'squish') {
+        if (p < 0.44) {
+          const k = Math.sin((p / 0.44) * Math.PI * 0.5);
+          face = 'shock';
+          sx = 1 + 0.3 * k; sy = 1 - 0.27 * k;
+          headY = 4 * k;
+          hatY = 7 * k;
+          hatRot = -0.11 + 0.22 * k;
+          armL = -0.45 * k; armR = 0.45 * k;
+        } else {
+          const k = (p - 0.44) / 0.56;
+          const spring = Math.exp(-k * 4.2) * Math.cos(k * Math.PI * 3);
+          face = 'wink';
+          sx = 1 + 0.24 * spring; sy = 1 - 0.22 * spring;
+          hatY = -Math.max(0, -spring) * 14;
+          armR = -0.5 * Math.sin(k * Math.PI);
+        }
+      }
+    }
+
+    const anchorY = CANVAS_H - sm.baseH * 0.72 + rise;
+    ctx.save();
+    ctx.translate(sm.x, anchorY);
+    ctx.scale(sm.scale * popScale, sm.scale * popScale);
+
+    // мягкая контактная тень на снегу под снеговиком
+    const shadowScale = Math.max(0.45, 1 - jumpY / 65);
+    ctx.fillStyle = light ? 'rgba(55, 76, 130, .18)' : 'rgba(15, 25, 55, .36)';
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 25 * shadowScale, 6.5 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.translate(0, -jumpY);
+    ctx.rotate(lean);
+    ctx.scale(sx, sy);
+
+    // веточки-руки (задний слой, чтобы плечо мягко уходило в туловище)
+    drawTwigArm(-1, armL, light);
+    drawTwigArm(1, armR, light);
+
+    // нижний ком
+    drawSnowball(0, -21, 24.5, 21.5, light);
+    // тень от среднего кома на нижнем
+    ctx.fillStyle = light ? 'rgba(95, 118, 175, .14)' : 'rgba(72, 100, 158, .22)';
+    ctx.beginPath();
+    ctx.ellipse(0, -37.5, 16, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // средний ком (туловище)
+    drawSnowball(0, -52, 18.2, 16.8, light);
+
+    // три угольных пуговки
+    for (let i = 0; i < 3; i++) {
+      const by = -60 + i * 7.8;
+      ctx.fillStyle = '#1f2536';
+      ctx.beginPath();
+      ctx.arc(-1.2, by, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, .48)';
+      ctx.beginPath();
+      ctx.arc(-1.9, by - 0.7, 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // тёплый вязаный шарфик на шее с развевающимися концами
+    const sway = Math.sin(phase * 2.8) * 3.5 + currentWind() * 0.15 + scarfWave;
+    ctx.save();
+    ctx.translate(0, -67.5);
+    // хвосты шарфа
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#c4273e';
+    ctx.lineWidth = 6.2;
+    ctx.beginPath();
+    ctx.moveTo(8, 2);
+    ctx.quadraticCurveTo(15 + sway * 0.5, 10, 14 + sway, 20);
+    ctx.stroke();
+    ctx.strokeStyle = '#e84358';
+    ctx.lineWidth = 6.4;
+    ctx.beginPath();
+    ctx.moveTo(5, 2);
+    ctx.quadraticCurveTo(10 + sway * 0.4, 12, 8 + sway * 0.85, 24);
+    ctx.stroke();
+    // золотистые полоски на хвосте шарфа
+    ctx.strokeStyle = '#ffe08a';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(6.2 + sway * 0.55, 16.5);
+    ctx.lineTo(10.5 + sway * 0.65, 16.5);
+    ctx.moveTo(6.8 + sway * 0.72, 20.5);
+    ctx.lineTo(10.8 + sway * 0.82, 20.5);
+    ctx.stroke();
+    // ободок шарфа вокруг шеи (без зависимости от roundRect)
+    const scarfGrad = ctx.createLinearGradient(-15, -3, 15, 4);
+    scarfGrad.addColorStop(0, '#f15568');
+    scarfGrad.addColorStop(0.55, '#db344a');
+    scarfGrad.addColorStop(1, '#a91e34');
+    ctx.fillStyle = scarfGrad;
+    ctx.beginPath();
+    ctx.moveTo(-10.7, -3.5);
+    ctx.lineTo(10.7, -3.5);
+    ctx.arc(10.7, 0.3, 3.8, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.lineTo(-10.7, 4.1);
+    ctx.arc(-10.7, 0.3, 3.8, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 224, 138, .75)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([2.5, 3]);
+    ctx.beginPath();
+    ctx.moveTo(-11, 0.3);
+    ctx.lineTo(11, 0.3);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // голова + лицо + шляпа
+    ctx.save();
+    ctx.translate(0, -80.5 + headY);
+    ctx.rotate(headRot);
+
+    drawSnowball(0, 0, 13.6, 13.1, light);
+
+    // румянец на щёчках
+    const blush = 0.34 + sm.hover * 0.16 + (sm.act ? 0.18 : 0);
+    for (const side of [-1, 1]) {
+      const bx = side * 7.8 - 0.6 + sm.lookX * 0.3, by = 1.6 + sm.lookY * 0.2;
+      const bg = ctx.createRadialGradient(bx, by, 0.5, bx, by, 4.4);
+      bg.addColorStop(0, `rgba(255, 120, 145, ${blush.toFixed(2)})`);
+      bg.addColorStop(1, 'rgba(255, 120, 145, 0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(bx, by, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // глазки
+    const exL = -5.2 + sm.lookX, exR = 3.8 + sm.lookX, ey = -2.4 + sm.lookY;
+    const blinking = sm.blinkLeft > 0 && face === 'normal';
+    ctx.strokeStyle = '#1b2030';
+    ctx.fillStyle = '#1b2030';
+    ctx.lineCap = 'round';
+    if (face === 'happy') {
+      ctx.lineWidth = 1.9;
+      for (const ex of [exL, exR]) {
+        ctx.beginPath();
+        ctx.arc(ex, ey + 1.2, 2.6, Math.PI * 1.12, Math.PI * 1.88);
+        ctx.stroke();
+      }
+    } else if (face === 'squeeze') {
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(exL - 2.2, ey - 1.5); ctx.lineTo(exL + 1.5, ey); ctx.lineTo(exL - 2.2, ey + 1.5);
+      ctx.moveTo(exR + 2.2, ey - 1.5); ctx.lineTo(exR - 1.5, ey); ctx.lineTo(exR + 2.2, ey + 1.5);
+      ctx.stroke();
+    } else if (blinking) {
+      ctx.lineWidth = 1.7;
+      for (const ex of [exL, exR]) {
+        ctx.beginPath();
+        ctx.moveTo(ex - 2.2, ey); ctx.lineTo(ex + 2.2, ey);
+        ctx.stroke();
+      }
+    } else {
+      const rEye = face === 'shock' ? 2.55 : 2.1;
+      for (let idx = 0; idx < 2; idx++) {
+        const ex = idx === 0 ? exL : exR;
+        if (face === 'wink' && idx === 0) {
+          ctx.lineWidth = 1.9;
+          ctx.beginPath();
+          ctx.arc(ex, ey + 1, 2.5, Math.PI * 1.15, Math.PI * 1.85);
+          ctx.stroke();
+          continue;
+        }
+        ctx.beginPath();
+        ctx.arc(ex, ey, rEye, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ex - 0.7, ey - 0.75, 0.78, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1b2030';
+      }
+    }
+
+    // нос-морковка, повёрнутый влево (в сторону экрана), с объёмом и тенью
+    ctx.save();
+    ctx.translate(-0.8 + sm.lookX * 0.45, 0.3 + sm.lookY * 0.35);
+    ctx.rotate(noseWag);
+    ctx.fillStyle = 'rgba(70, 90, 145, .2)';
+    ctx.beginPath();
+    ctx.moveTo(0, 1.5); ctx.lineTo(-12.2, 2.8); ctx.lineTo(0, 3.6); ctx.closePath();
+    ctx.fill();
+    const noseGrad = ctx.createLinearGradient(0, -2.6, -12.8, 2.4);
+    noseGrad.addColorStop(0, '#ffaa44');
+    noseGrad.addColorStop(0.55, '#f46d22');
+    noseGrad.addColorStop(1, '#cf4512');
+    ctx.fillStyle = noseGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, -2.5);
+    ctx.quadraticCurveTo(-6.5, -1.6, -13, 1.1);
+    ctx.quadraticCurveTo(-6.5, 2.7, 0, 2.5);
+    ctx.arc(0, 0, 2.5, Math.PI * 0.5, -Math.PI * 0.5, true);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(135, 40, 8, .35)';
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(-3.6, -1.5); ctx.lineTo(-3.4, 1.4);
+    ctx.moveTo(-7.2, -0.8); ctx.lineTo(-7, 1.3);
+    ctx.stroke();
+    ctx.restore();
+
+    // улыбка из угольков (меняется в реакциях)
+    ctx.fillStyle = '#1f2536';
+    if (face === 'shock') {
+      ctx.beginPath();
+      ctx.ellipse(-0.6 + sm.lookX * 0.3, 5.4, 2.2, 2.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (face === 'happy') {
+      ctx.beginPath();
+      ctx.arc(-0.6 + sm.lookX * 0.3, 4.2, 4.4, 0.12 * Math.PI, 0.88 * Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ff8599';
+      ctx.beginPath();
+      ctx.ellipse(-0.6 + sm.lookX * 0.3, 7.2, 2.1, 1.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const pts = [[-5.4, 4.2], [-3.1, 5.7], [-0.5, 6.2], [2.2, 5.7], [4.4, 4.2]];
+      for (const [mx, my] of pts) {
+        ctx.beginPath();
+        ctx.arc(mx + sm.lookX * 0.35, my + sm.lookY * 0.25, 1.05, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // уютный цилиндр с алой лентой, остролистом и шапочкой снега
+    ctx.save();
+    ctx.translate(hatX, -11.5 + hatY);
+    ctx.rotate(hatRot);
+    // тулья шляпы
+    const hatGrad = ctx.createLinearGradient(-10, -18, 10, 0);
+    hatGrad.addColorStop(0, '#363d54');
+    hatGrad.addColorStop(0.55, '#1f2433');
+    hatGrad.addColorStop(1, '#12151f');
+    ctx.fillStyle = hatGrad;
+    ctx.beginPath();
+    ctx.moveTo(-10.5, 0);
+    ctx.lineTo(-9, -16.5);
+    ctx.quadraticCurveTo(0, -18.5, 9, -16.5);
+    ctx.lineTo(10.5, 0);
+    ctx.closePath();
+    ctx.fill();
+    // красная лента
+    ctx.fillStyle = '#e23b4f';
+    ctx.fillRect(-10.2, -4.5, 20.4, 3.8);
+    // поля шляпы
+    ctx.fillStyle = '#1b202e';
+    ctx.beginPath();
+    ctx.ellipse(0, 0.5, 15.8, 3.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, .14)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    // веточка остролиста с ягодками
+    ctx.fillStyle = '#2fa968';
+    ctx.beginPath();
+    ctx.ellipse(6.5, -5.2, 3.8, 1.7, -0.5, 0, Math.PI * 2);
+    ctx.ellipse(9.5, -3.5, 3.5, 1.6, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ff4b63';
+    ctx.beginPath();
+    ctx.arc(6.8, -3.2, 1.45, 0, Math.PI * 2);
+    ctx.arc(8.8, -4.6, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+    // снежная шапочка на верхушке шляпы
+    ctx.fillStyle = '#f5f9ff';
+    ctx.beginPath();
+    ctx.moveTo(-8.8, -16.2);
+    ctx.quadraticCurveTo(-3, -20.5, 2.5, -18.2);
+    ctx.quadraticCurveTo(6.5, -19.8, 8.8, -16.2);
+    ctx.quadraticCurveTo(3, -15.2, -2, -16.2);
+    ctx.quadraticCurveTo(-6, -15.2, -8.8, -16.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore(); // конец головы
+    ctx.restore(); // конец снеговика
+  }
+
+  function traceRun(arr, start, end) {
+    const leftX = start === 0 ? 0 : Math.max(0, (start - 1) * STEP);
+    const rightX = end === cols - 1 ? w : Math.min(w, (end + 1) * STEP);
+    let px = leftX, py = start === 0 ? CANVAS_H - arr[0] : CANVAS_H;
+    ctx.moveTo(px, py);
+    for (let j = start; j <= end; j++) {
+      const x = Math.min(w, j * STEP), y = CANVAS_H - arr[j];
+      ctx.quadraticCurveTo(px, py, (px + x) * 0.5, (py + y) * 0.5);
+      px = x; py = y;
+    }
+    const endY = end === cols - 1 ? CANVAS_H - arr[end] : CANVAS_H;
+    ctx.quadraticCurveTo(px, py, rightX, endY);
+    return { leftX, rightX };
+  }
+
+  function draw() {
+    if (!ctx || !w) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, CANVAS_H);
+
+    const light = document.documentElement.dataset.theme === 'light';
+    let peak = 0;
+    for (let i = 0; i < cols; i++) if (heights[i] > peak) peak = heights[i];
+
+    // 1. Дальний слой сугробов (придаёт глубину и многослойность)
+    if (peak >= 1.5) {
+      const backGrad = ctx.createLinearGradient(0, Math.max(0, CANVAS_H - peak - 10), 0, CANVAS_H);
+      if (light) {
+        backGrad.addColorStop(0, 'rgba(210, 224, 248, .55)');
+        backGrad.addColorStop(1, 'rgba(176, 196, 232, .45)');
+      } else {
+        backGrad.addColorStop(0, 'rgba(175, 200, 242, .42)');
+        backGrad.addColorStop(1, 'rgba(128, 154, 206, .35)');
+      }
+      let i = 0;
+      while (i < cols) {
+        while (i < cols && backH[i] < 0.4) i++;
+        if (i >= cols) break;
+        const start = i;
+        while (i < cols && backH[i] >= 0.4) i++;
+        ctx.beginPath();
+        const { leftX, rightX } = traceRun(backH, start, i - 1);
+        ctx.lineTo(rightX, CANVAS_H);
+        ctx.lineTo(leftX, CANVAS_H);
+        ctx.closePath();
+        ctx.fillStyle = backGrad;
+        ctx.fill();
+      }
+    }
+
+    // 2. Снеговик (стоит в снегу — передняя кромка сугроба мягко обнимает его снизу)
+    drawSnowman(light);
+
+    // 3. Основной реалистичный сугроб с текстурой снега и направленным светом по склонам
+    if (peak >= 0.25) {
+      const topY = Math.max(0, CANVAS_H - peak - 4);
+      const fillGrad = ctx.createLinearGradient(0, topY, 0, CANVAS_H);
+      if (light) {
+        fillGrad.addColorStop(0, 'rgba(255, 255, 255, .98)');
+        fillGrad.addColorStop(0.45, 'rgba(232, 240, 255, .95)');
+        fillGrad.addColorStop(1, 'rgba(195, 212, 243, .92)');
+      } else {
+        fillGrad.addColorStop(0, 'rgba(246, 250, 255, .96)');
+        fillGrad.addColorStop(0.42, 'rgba(218, 232, 254, .92)');
+        fillGrad.addColorStop(1, 'rgba(168, 192, 232, .88)');
+      }
+      const grain = light ? grainLight : grainDark;
+
+      let i = 0;
+      while (i < cols) {
+        while (i < cols && heights[i] < 0.2) i++;
+        if (i >= cols) break;
+        const start = i;
+        while (i < cols && heights[i] >= 0.2) i++;
+        const end = i - 1;
+
+        ctx.beginPath();
+        const { leftX, rightX } = traceRun(heights, start, end);
+        ctx.lineTo(rightX, CANVAS_H);
+        ctx.lineTo(leftX, CANVAS_H);
+        ctx.closePath();
+        ctx.fillStyle = fillGrad;
+        ctx.fill();
+
+        // порошковая текстура снега + мягкий объёмный перелив света по склонам
+        ctx.save();
+        ctx.clip();
+        if (grain) {
+          ctx.globalAlpha = light ? 0.42 : 0.34;
+          ctx.fillStyle = grain;
+          ctx.fillRect(leftX, topY, rightX - leftX, CANVAS_H - topY);
+        }
+        ctx.globalAlpha = 1;
+        // плавная объёмная тень на подветренных (правых) склонах и мягкий блик на левых
+        ctx.save();
+        ctx.translate(-4, 5.5);
+        ctx.beginPath();
+        traceRun(heights, start, end);
+        ctx.lineWidth = 11;
+        ctx.strokeStyle = light ? 'rgba(110, 134, 192, .16)' : 'rgba(84, 114, 174, .22)';
+        ctx.shadowColor = light ? 'rgba(110, 134, 192, .18)' : 'rgba(72, 102, 166, .24)';
+        ctx.shadowBlur = 7;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(2.5, 2.5);
+        ctx.beginPath();
+        traceRun(heights, start, end);
+        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = light ? 'rgba(255, 255, 255, .7)' : 'rgba(255, 255, 255, .52)';
+        ctx.stroke();
+        ctx.restore();
+        ctx.restore();
+
+        // светящийся морозный гребень
+        ctx.save();
+        ctx.beginPath();
+        traceRun(heights, start, end);
+        ctx.lineWidth = light ? 1.5 : 1.75;
+        ctx.strokeStyle = light ? 'rgba(89, 109, 167, .34)' : 'rgba(255, 255, 255, .82)';
+        ctx.shadowColor = light ? 'rgba(55, 76, 130, .18)' : 'rgba(155, 200, 255, .42)';
+        ctx.shadowBlur = light ? 5 : 9;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // искрящиеся звёздочки-кристаллики на поверхности снега
+      for (let j = 3; j < cols - 3; j += 9) {
+        const h = heights[j];
+        if (h < 8) continue;
+        const twinkle = Math.sin(phase * 2.1 + j * 1.43);
+        if (twinkle < 0.62) continue;
+        const a = (twinkle - 0.62) / 0.38 * (light ? 0.65 : 0.85);
+        const sx = j * STEP;
+        const sy = CANVAS_H - h * (0.28 + ((j * 37) % 10) * 0.055);
+        const sz = 2 + (j % 3) * 0.7;
+        ctx.strokeStyle = light ? `rgba(98, 128, 205, ${a.toFixed(3)})` : `rgba(255, 255, 255, ${a.toFixed(3)})`;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(sx - sz, sy); ctx.lineTo(sx + sz, sy);
+        ctx.moveTo(sx, sy - sz); ctx.lineTo(sx, sy + sz);
+        ctx.stroke();
+      }
+    }
+
+    // 4. Падающие снежинки переднего плана
+    for (let i = 0; i < flakes.length; i++) {
+      const f = flakes[i];
+      ctx.fillStyle = light
+        ? `rgba(89, 109, 167, ${(f.alpha * 0.55).toFixed(3)})`
+        : `rgba(238, 246, 255, ${(f.alpha * 0.85).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 5. Снежки, брошенные снеговиком
+    for (let i = 0; i < snowballs.length; i++) {
+      const b = snowballs[i];
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(b.rot);
+      drawSnowball(0, 0, b.r, b.r * 0.94, light);
+      ctx.restore();
+    }
+
+    // 6. Снежная пыль и разлетающиеся снежинки при расчистке
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      const a = (1 - p.life / p.maxLife) * p.a;
+      if (a <= 0.01) continue;
+      if (p.kind === 'mist') {
+        const mg = ctx.createRadialGradient(p.x, p.y, 0.5, p.x, p.y, p.r);
+        mg.addColorStop(0, light ? `rgba(170, 190, 232, ${(a * 0.65).toFixed(3)})` : `rgba(235, 245, 255, ${a.toFixed(3)})`);
+        mg.addColorStop(1, 'rgba(235, 245, 255, 0)');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = light ? `rgba(89, 112, 175, ${(a * 0.72).toFixed(3)})` : `rgba(244, 249, 255, ${a.toFixed(3)})`;
+        ctx.fill();
+      }
+    }
+
+    // 7. Всплывающие эмоции снеговика при нажатии
+    if (pops.length) {
+      ctx.save();
+      ctx.font = '700 13px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      for (let i = 0; i < pops.length; i++) {
+        const p = pops[i];
+        const u = p.life / p.maxLife;
+        const a = u < 0.18 ? u / 0.18 : 1 - (u - 0.18) / 0.82;
+        ctx.globalAlpha = Math.max(0, Math.min(1, a));
+        ctx.shadowColor = light ? 'rgba(255, 255, 255, .95)' : 'rgba(9, 9, 15, .85)';
+        ctx.shadowBlur = 6;
+        ctx.fillStyle = light ? '#334678' : '#f2f6ff';
+        ctx.fillText(p.text, p.x, p.y);
+      }
+      ctx.restore();
+    }
+  }
+
+  function tick(now) {
+    raf = 0;
+    if (!active || paused) return;
+    const dt = lastT ? Math.min(0.05, Math.max(0.001, (now - lastT) / 1000)) : 0.016;
+    lastT = now;
+    phase += dt;
+    accumulate(dt);
+    updateSnowman(dt);
+    updateParticles(dt);
+    draw();
+    raf = requestAnimationFrame(tick);
+  }
+
+  function onPointerMove(e) {
+    const now = performance.now();
+    const x = e.clientX, y = e.clientY;
+    ptr.clientX = x; ptr.clientY = y; ptr.seen = true;
+    if (ptr.ok && now - ptr.t < 240) {
+      const dt = Math.max(0.004, (now - ptr.t) / 1000);
+      sweep(ptr.x, ptr.y, x, y, (x - ptr.x) / dt, (y - ptr.y) / dt);
+    } else {
+      sweep(x, y, x, y, 0, -40);
+    }
+    ptr.x = x; ptr.y = y; ptr.ok = true; ptr.t = now;
+  }
+
+  function onPointerDown(e) {
+    if (e.target === hitBtn) return;
+    ptr.x = e.clientX; ptr.y = e.clientY; ptr.clientX = ptr.x; ptr.clientY = ptr.y;
+    ptr.ok = true; ptr.seen = true; ptr.t = performance.now();
+    sweep(ptr.x, ptr.y, ptr.x, ptr.y, 0, -90);
+  }
+
+  function onPointerLeave() { ptr.ok = false; ptr.seen = false; }
+
+  hitBtn.addEventListener('pointerenter', () => { sm.hovering = true; });
+  hitBtn.addEventListener('pointerleave', () => { sm.hovering = false; });
+  hitBtn.addEventListener('click', e => { e.stopPropagation(); triggerSnowman(); });
+
+  function setEnabled(on) {
+    const want = Boolean(on && ctx && !calm);
+    if (want === active) return;
+    active = want;
+    canvas.hidden = !active;
+    hitBtn.hidden = !active;
+    if (active) {
+      if (!canvas.isConnected) document.body.append(canvas, hitBtn);
+      heights = new Float32Array(0);
+      particles = []; flakes = []; snowballs = []; pops = [];
+      dropCarry = 0; ptr.ok = false;
+      sm.intro = 0; sm.act = null; sm.actT = 0; sm.hover = 0; sm.hovering = false;
+      resize();
+      seedSnowmanMound();
+      window.addEventListener('resize', resize, { passive: true });
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerdown', onPointerDown, { passive: true });
+      document.addEventListener('pointerleave', onPointerLeave, { passive: true });
+      lastT = 0;
+      if (!paused && !raf) raf = requestAnimationFrame(tick);
+    } else {
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointerleave', onPointerLeave);
+      heights = new Float32Array(0); backH = new Float32Array(0);
+      particles = []; flakes = []; snowballs = []; pops = [];
+      ptr.ok = false; sm.hovering = false;
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
+  function setPaused(p) {
+    paused = Boolean(p);
+    if (!active) return;
+    if (paused) {
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    } else {
+      lastT = 0;
+      if (!raf) raf = requestAnimationFrame(tick);
+    }
+  }
+
+  return { setEnabled, setPaused };
+})();
+
 function setAmbient(id) {
   const effect = AMBIENT.find(e => e.id === id) || AMBIENT[0];
   const count = effect.count || 0;
@@ -3912,10 +5084,14 @@ function setAmbient(id) {
     particle.style.setProperty('--delay', `${-duration * Math.random()}s`);
     return particle;
   }));
+  snowDrift.setEnabled(effect.id === 'snow');
 }
 setAmbient(load('kc_ambient', 'none'));
 document.body.prepend(ambient);
-document.addEventListener('visibilitychange', () => ambient.classList.toggle('paused', document.hidden));
+document.addEventListener('visibilitychange', () => {
+  ambient.classList.toggle('paused', document.hidden);
+  snowDrift.setPaused(document.hidden);
+});
 
 /* ================= цвет оформления ================= */
 // a/a2 — акцент в тёмной теме, la/la2 — в светлой (темнее, чтобы читалось на белом), g — градиент кнопок и полосок

@@ -124,7 +124,17 @@ body::before {
   6% { opacity: .75; }
   21%, 100% { opacity: 0; transform: translate3d(27vw, 22vh, 0) rotate(28deg); }
 }
-@media (prefers-reduced-motion: reduce) { .ambient { display: none; } }
+.snow-drift {
+  position: fixed; left: 0; right: 0; bottom: 0; width: 100%; height: 196px;
+  z-index: 25; pointer-events: none;
+}
+.snow-man-hit {
+  position: fixed; z-index: 26; padding: 0; border: 0; background: none;
+  border-radius: 50% 50% 35% 35%; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.snow-man-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .ambient, .snow-drift, .snow-man-hit { display: none; } }
 
 button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
 input, textarea { font: inherit; color: inherit; user-select: text; }
