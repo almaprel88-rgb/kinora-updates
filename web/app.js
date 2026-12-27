@@ -104,8 +104,8 @@ function aboutHTML(m) {
 const hue = s => { let h = 7; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
 const tierIdx = s => TIERS.findIndex(t => s >= t.min);
 const fmt = s => (s >= 10 ? '10' : s.toFixed(1));
-// для поиска: регистр и «ё» не важны
-const norm = s => String(s).toLowerCase().replace(/ё/g, 'е');
+// для поиска: регистр, «ё», диакритика и знаки препинания не мешают находить фильмы
+const norm = s => String(s ?? '').toLowerCase().replace(/ё/g, 'е').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zа-я0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } }
@@ -390,6 +390,7 @@ function rgbToHsl(r, g, b) {
 }
 
 function extractColor(img) {
+  if (touchUI) return;
   const id = img.dataset.id;
   if (!id) return;
   if (!colors[id]) {
@@ -495,7 +496,7 @@ function cardOf(m) {
 }
 
 function replaceCard(m) {
-  delete m._hay;
+  delete m._hay; delete m._hayC; delete m._t; delete m._o;
   featMemo.delete(m);
   const old = cards.get(m.id), el = makeCard(m);
   el.classList.add('in');
@@ -517,7 +518,7 @@ const reveal = new IntersectionObserver(entries => {
     e.target.classList.add('in');
     reveal.unobserve(e.target);
   });
-}, { rootMargin: '0px 0px -30px 0px' });
+}, { rootMargin: '120px 0px 120px 0px' });
 
 // постер наклоняется за курсором, по нему скользит блик
 function tilt(e) {
@@ -546,7 +547,9 @@ function visibleRects() {
   return map;
 }
 function playGrid(before) {
+  const instant = !!S.q && touchUI;
   for (const el of grid.children) {
+    if (instant) { el.classList.add('in'); el.style.removeProperty('--d'); continue; }
     const a = before.get(el);
     if (!a) { el.classList.remove('in'); el.style.removeProperty('--d'); reveal.observe(el); continue; }
     if (calm) continue;
@@ -583,6 +586,26 @@ function countUp(root) {
 /* ================= фильтры и сетка ================= */
 const grid = $('#grid');
 
+function prepSearch(m) {
+  if (m._hay != null) return;
+  m._t = norm(m.title);
+  m._o = norm(m.orig || '');
+  m._hay = norm([m.title, m.orig, m.director, ...(m.actors || []), ...(m.country || []), m.year].join(' '));
+  m._hayC = m._hay.replace(/ /g, '');
+}
+
+function searchScore(m, q, words) {
+  const t = m._t, o = m._o;
+  let s = 20;
+  if (t === q || (o && o === q)) s = 100;
+  else if (t.startsWith(q) || (o && o.startsWith(q))) s = 85;
+  else if ((' ' + t).includes(' ' + q) || (o && (' ' + o).includes(' ' + q))) s = 70;
+  else if (t.includes(q) || (o && o.includes(q))) s = 60;
+  else if (words.every(w => t.includes(w) || (o && o.includes(w)))) s = 50;
+  else if (norm(m.director || '').includes(q)) s = 35;
+  return s + Math.log10((m.imdbVotes || 0) + 10) * 0.5;
+}
+
 function matches(m, ignoreTier) {
   const r = R(m.id), s = overall(r);
   if (S.view === 'fav' && !(r && r.favorite)) return false;
@@ -600,14 +623,21 @@ function matches(m, ignoreTier) {
   }
   if (S.genre && !m.genres.includes(S.genre)) return false;
   if (S.q) {
-    const hay = m._hay || (m._hay = norm([m.title, m.orig, m.director, ...m.actors, ...(m.country || []), m.year].join(' ')));
-    if (!S.q.split(/\s+/).every(w => hay.includes(w))) return false;
+    prepSearch(m);
+    const words = S.qWords || S.q.split(' ');
+    if (!words.every(w => m._hay.includes(w)) && !(S.qCompact && S.qCompact.length >= 3 && m._hayC.includes(S.qCompact))) return false;
   }
   return true;
 }
 
 const COLL = new Intl.Collator('ru');
 function sorted(list) {
+  if (S.q && S.sort === 'title') {
+    const q = S.q, words = S.qWords || q.split(' ');
+    const sc = new Map();
+    for (const m of list) sc.set(m, searchScore(m, q, words));
+    return list.sort((a, b) => sc.get(b) - sc.get(a) || (b.imdbVotes || 0) - (a.imdbVotes || 0));
+  }
   const byTitle = (a, b) => COLL.compare(a.title, b.title);
   const fy = S.sort === 'foryou' && forYouMap();
   const f = {
@@ -749,7 +779,7 @@ function showHero(i) {
   }, 10000);
 }
 
-const VIEW_TITLES = { all: 'Каталог', fav: 'Мои списки', watch: 'Мои списки', mine: 'Мои списки', coll: 'Коллекции', stats: 'Статистика' };
+const VIEW_TITLES = { all: 'Каталог', fav: 'Мои списки', watch: 'Мои списки', mine: 'Мои списки', coll: 'Коллекции', rating: 'Рейтинг зрителей', stats: 'Статистика' };
 // «Избранное», «Смотреть позже» и «Мои находки» — одна вкладка «Мои списки» с переключателем
 const LIST_VIEWS = [['fav', '♥ Избранное', '♥ Избранное'], ['watch', '🔖 Смотреть позже', '🔖 На потом'], ['mine', '✦ Мои находки', '✦ Находки']];
 const isListView = v => LIST_VIEWS.some(([k]) => k === v);
@@ -779,20 +809,22 @@ function updateCounter() {
 }
 
 function render() {
-  const before = visibleRects();
+  const before = S.q ? new Map() : visibleRects();
   // collList — список коллекций, coll — открытая коллекция (её фильмы показываются обычной сеткой)
-  const stats = S.view === 'stats', coll = S.view === 'coll' ? curColl() : null, collList = S.view === 'coll' && !coll;
-  const noGrid = stats || collList;
+  const stats = S.view === 'stats', rating = S.view === 'rating', coll = S.view === 'coll' ? curColl() : null, collList = S.view === 'coll' && !coll;
+  const noGrid = stats || rating || collList;
+  const searching = !!S.q;
   document.body.className = 'v-' + S.view + (document.body.classList.contains('cols3') ? ' cols3' : '');
   const mood = S.view === 'all' && S.mood ? MOOD[S.mood] : null;
-  $('#sectTitle').textContent = coll ? coll.name : mood ? `${mood.e} ${mood.name}` : VIEW_TITLES[S.view];
+  $('#sectTitle').textContent = coll ? coll.name : mood ? `${mood.e} ${mood.name}` : (S.view === 'all' && searching ? 'Поиск' : VIEW_TITLES[S.view]);
   paintListSeg();
   $('#counter').classList.toggle('hidden', noGrid);
-  $('#hero').classList.toggle('hidden', S.view !== 'all');
-  $('#moods').classList.toggle('hidden', S.view !== 'all');
-  $('#recs').classList.toggle('hidden', S.view !== 'all');
-  if (S.view === 'all' && recsDirty) renderRecs();
+  $('#hero').classList.toggle('hidden', S.view !== 'all' || searching);
+  $('#moods').classList.toggle('hidden', S.view !== 'all' || searching);
+  $('#recs').classList.toggle('hidden', S.view !== 'all' || searching);
+  if (S.view === 'all' && !searching && recsDirty) renderRecs();
   paintMoods();
+  $('#rating').classList.toggle('hidden', !rating);
   $('#stats').classList.toggle('hidden', !stats);
   $('#colls').classList.toggle('hidden', !collList);
   $('#filters').classList.toggle('hidden', noGrid);
@@ -802,8 +834,9 @@ function render() {
   if (noGrid) {
     $('#empty').classList.add('hidden');
     $('#personChip').classList.add('hidden');
+    $('#moodChip').classList.add('hidden');
     $('#resetF').classList.add('hidden');
-    if (stats) renderStats(); else renderColls();
+    if (stats) renderStats(); else if (rating) renderRating(); else renderColls();
     return;
   }
   // пустой список без фильтров — подсказка, как его наполнить, а не «ничего не нашлось»
@@ -835,6 +868,29 @@ function render() {
   playGrid(before);
   fillGrid();
   $('#empty').classList.toggle('hidden', S.list.length > 0);
+  const ea = $('#emptyActs');
+  if (!S.list.length && (S.q || filtersOn() || S.mood || S.person)) {
+    const btns = [];
+    if (S.view !== 'all') btns.push('<button class="btn sm accent" data-ea="all">Искать во всём каталоге</button>');
+    if (filtersOn() || S.mood || S.person) btns.push('<button class="btn sm" data-ea="reset">Сбросить фильтры</button>');
+    ea.innerHTML = btns.join('');
+    ea.classList.toggle('hidden', !btns.length);
+    $$('[data-ea]', ea).forEach(b => b.onclick = () => {
+      if (b.dataset.ea === 'all') {
+        Object.assign(S, { tier: 'any', genre: null, imdbMin: 0, country: null, mood: null, person: null, y1: S.yMin, y2: S.yMax });
+        buildGenres(); buildYears(); syncImdb(); syncCountry();
+        $('#tabs button[data-view="all"]').click();
+      } else {
+        Object.assign(S, { tier: 'any', genre: null, imdbMin: 0, country: null, mood: null, person: null, y1: S.yMin, y2: S.yMax });
+        if (S.sort === 'mood') { S.sort = sortBeforeMood && sortBeforeMood !== 'mood' ? sortBeforeMood : 'title'; buildSort(); }
+        buildGenres(); buildYears(); syncImdb(); syncCountry();
+        render();
+      }
+    });
+  } else {
+    ea.classList.add('hidden');
+    ea.innerHTML = '';
+  }
   updatePills();
   updateCounter();
   syncMobileFilters();
@@ -1139,6 +1195,9 @@ function showPerson(name) {
   Object.assign(S, { person: name, mood: null, q: '', genre: null, tier: 'any', imdbMin: 0, country: null, y1: S.yMin, y2: S.yMax });
   if (S.sort === 'mood') { S.sort = sortBeforeMood && sortBeforeMood !== 'mood' ? sortBeforeMood : 'title'; buildSort(); }
   $('#q').value = '';
+  S.qWords = [];
+  S.qCompact = '';
+  const qc = $('#qClear'); if (qc) qc.classList.add('hidden');
   buildGenres(); buildYears(); syncImdb(); syncCountry();
   if (S.view !== 'all') $('#tabs button[data-view="all"]').click(); else render();
   requestAnimationFrame(() => $('#sectHead').scrollIntoView({ behavior: calm ? 'auto' : 'smooth' }));
@@ -1964,6 +2023,115 @@ function mostSeenDirs(delay) {
         <b class="pp-cnt">${n}<small>${plural(n, 'фильм', 'фильма', 'фильмов')}</small></b></button>`;
     }).join('')}</div></div>`;
 }
+
+/* ================= рейтинг пользователей ================= */
+let lbCache = null, lbBusy = false;
+function rtInitial(name) {
+  const s = String(name || 'К').trim();
+  return esc((s[0] || 'К').toUpperCase());
+}
+function rtUserHtml(u, isMe) {
+  return `<div class="rt-name"><span>${esc(u.name)}</span>${isMe ? '<b class="rt-me-tag">Вы</b>' : ''}${u.plus ? '<span class="rt-plus" title="Kinora+">⭐</span>' : ''}</div>`;
+}
+async function renderRating(force = false) {
+  const rt = $('#rating');
+  const localRated = S.movies.filter(m => ov(m) >= 0).length;
+  const syncOn = !!(window.KinoraSync && KinoraSync.on);
+  const acc = window.KinoraSync && KinoraSync.account;
+
+  if (!lbCache || force) {
+    if (!lbCache) {
+      rt.innerHTML = `<div class="rt-hero"><div class="rt-hero-t"><small>Общий рейтинг</small><b>Загружаю рейтинг зрителей…</b><p>У вас оценено ${localRated} ${plural(localRated, 'фильм', 'фильма', 'фильмов')}</p></div></div>`;
+    }
+    if (!lbBusy) {
+      lbBusy = true;
+      try {
+        if (window.KinoraSync && KinoraSync.leaderboard) lbCache = await KinoraSync.leaderboard();
+        else {
+          const r = await fetch('https://kinora.murcon.pw:8443/api/leaderboard');
+          lbCache = { data: await r.json(), cached: false, offline: false };
+        }
+      } catch {
+        lbCache = { data: null, cached: false, offline: true };
+      } finally {
+        lbBusy = false;
+      }
+      if (S.view !== 'rating') return;
+    } else return;
+  }
+
+  const res = lbCache && lbCache.data;
+  const list = (res && Array.isArray(res.list)) ? res.list : [];
+  const me = (res && res.me) || list.find(x => x.me);
+  const totalUsers = (res && res.total) || list.length;
+
+  let heroTitle, heroSub, heroActs = '';
+  if (syncOn) {
+    if (me) {
+      heroTitle = `Вы на ${me.rank} месте из ${totalUsers}`;
+      heroSub = `${me.rated} ${plural(me.rated, 'оценённый фильм', 'оценённых фильма', 'оценённых фильмов')} · средняя оценка ${me.avg ? me.avg.toFixed(1) : '—'}${me.favs ? ` · ♥ ${me.favs}` : ''}`;
+    } else {
+      heroTitle = `${acc && acc.name ? esc(acc.name) + ', вы' : 'Вы'} ещё не в рейтинге`;
+      heroSub = localRated
+        ? `На устройстве оценено ${localRated} ${plural(localRated, 'фильм', 'фильма', 'фильмов')} — синхронизируйте оценки, чтобы появиться в таблице`
+        : 'Оцените хотя бы один фильм, и вы появитесь в рейтинге зрителей';
+    }
+    heroActs = `<button class="btn sm" id="rtSyncBtn">🔄 Синхронизировать</button><button class="btn sm ghost" id="rtRefBtn">Обновить</button>`;
+  } else {
+    heroTitle = `У вас оценено ${localRated} ${plural(localRated, 'фильм', 'фильма', 'фильмов')}`;
+    heroSub = 'Войдите через Telegram — ваши оценки сохранятся в облаке и попадут в общий рейтинг зрителей';
+    heroActs = `<div class="acc-box"><button class="btn sm accent" id="rtLoginBtn">✈ Войти через Telegram</button></div><button class="btn sm ghost" id="rtRefBtn">Обновить</button>`;
+  }
+
+  const note = lbCache && lbCache.offline
+    ? `<p class="s-note">${lbCache.cached ? '⚠ Нет связи с сервером — показан сохранённый рейтинг' : '⚠ Нет связи с сервером — не удалось загрузить рейтинг'}</p>`
+    : '';
+
+  const maxRated = list.length ? Math.max(1, list[0].rated) : 1;
+  const top3 = list.slice(0, 3);
+  const rest = list.slice(3);
+  const medals = ['🥇', '🥈', '🥉'];
+
+  const podiumHtml = top3.length ? `<div class="rt-podium">${top3.map((u, i) => `
+    <div class="rt-pod p${i + 1}${u.me ? ' me' : ''}" style="animation-delay:${i * 60}ms">
+      <div class="rt-medal">${medals[i]}</div>
+      <div class="rt-av">${rtInitial(u.name)}</div>
+      <div class="rt-pod-body">
+        ${rtUserHtml(u, u.me)}
+        <div class="rt-sub">ср. ${u.avg ? u.avg.toFixed(1) : '—'}${u.favs ? ` · ♥ ${u.favs}` : ''}</div>
+      </div>
+      <div class="rt-pod-stat">
+        <div class="rt-count">${u.rated}</div>
+        <div class="rt-sub">${plural(u.rated, 'фильм', 'фильма', 'фильмов')}</div>
+      </div>
+    </div>`).join('')}</div>` : '';
+
+  const listHtml = rest.length ? `<div class="rt-list">${rest.map((u, i) => `
+    <div class="rt-row${u.me ? ' me' : ''}" style="animation-delay:${Math.min(i, 15) * 35}ms">
+      <div class="rt-rk">${u.rank}</div>
+      <div class="rt-av">${rtInitial(u.name)}</div>
+      <div class="rt-info">
+        ${rtUserHtml(u, u.me)}
+        <div class="rt-bar"><i style="width:${Math.max(4, Math.round(u.rated / maxRated * 100))}%"></i></div>
+        <div class="rt-meta">ср. оценка ${u.avg ? u.avg.toFixed(1) : '—'}${u.favs ? ` · ♥ ${u.favs}` : ''}${u.custom ? ` · +${u.custom} своих` : ''}</div>
+      </div>
+      <div class="rt-val"><b>${u.rated}</b><small>${plural(u.rated, 'фильм', 'фильма', 'фильмов')}</small></div>
+    </div>`).join('')}</div>` : '';
+
+  const emptyHtml = !list.length && !(lbCache && lbCache.offline)
+    ? '<div class="panel"><div class="nodata">В рейтинге пока никого нет — станьте первым, кто войдёт через Telegram и оценит фильм!</div></div>' : '';
+
+  rt.innerHTML = `<div class="rt-hero"><div class="rt-hero-t"><small>Рейтинг зрителей${totalUsers ? ` · ${totalUsers} ${plural(totalUsers, 'участник', 'участника', 'участников')}` : ''}</small><b>${heroTitle}</b><p>${heroSub}</p></div><div class="rt-hero-acts">${heroActs}</div></div>${note}${podiumHtml}${listHtml}${emptyHtml}`;
+
+  const ref = $('#rtRefBtn', rt);
+  if (ref) ref.onclick = () => renderRating(true);
+  const syn = $('#rtSyncBtn', rt);
+  if (syn) syn.onclick = async () => { syn.disabled = true; await KinoraSync.sync(false); await renderRating(true); };
+  const log = $('#rtLoginBtn', rt);
+  if (log) log.onclick = () => KinoraSync.login(rt);
+  if (!syncOn && window.KinoraSync && KinoraSync.pending && KinoraSync.wire) KinoraSync.wire(rt);
+}
+window.kinoraRefreshRating = () => { lbCache = null; if (S.view === 'rating') renderRating(true); };
 
 /* ---------- время в кино и итоги года ---------- */
 // когда смотрели: отметки «Просмотры», а без них — день первой оценки
@@ -5377,6 +5545,7 @@ async function init() {
     if (b.dataset.view === 'games') { if (!gamesM.classList.contains('open')) openGames(); return; }
     // игры открыты поверх каталога, а нажата другая вкладка — закрываем игры и переходим
     if (gamesM.classList.contains('open')) closeGames();
+    document.documentElement.classList.remove('nav-compact', 'tg-compact');
     $$('#tabs button').forEach(x => x.classList.toggle('on', x === b));
     moveTabInd();
     S.view = b.dataset.view === 'lists' ? (isListView(listSub) ? listSub : 'fav') : b.dataset.view;
@@ -5385,12 +5554,62 @@ async function init() {
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
-  const q = $('#q');
-  q.addEventListener('input', debounce(() => {
-    S.q = norm(q.value.trim());
-    if (S.view === 'stats' || (S.view === 'coll' && !curColl())) $('#tabs button[data-view="all"]').click();
-    render();
-  }, 140));
+  const q = $('#q'), qClear = $('#qClear');
+  const applySearch = (scrollTop = false) => {
+    const val = q.value.trim();
+    if (qClear) qClear.classList.toggle('hidden', !q.value);
+    const nextQ = norm(val);
+    const changed = nextQ !== S.q;
+    S.q = nextQ;
+    S.qWords = nextQ ? nextQ.split(' ') : [];
+    S.qCompact = nextQ.replace(/ /g, '');
+    if (nextQ && (S.view === 'stats' || S.view === 'rating' || (S.view === 'coll' && !curColl()))) {
+      $('#tabs button[data-view="all"]').click();
+    } else if (changed) {
+      render();
+    }
+    if ((scrollTop || (nextQ && touchUI)) && window.scrollY > 30) window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+  const debSearch = debounce(() => applySearch(false), 140);
+  q.addEventListener('input', () => {
+    if (qClear) qClear.classList.toggle('hidden', !q.value);
+    debSearch();
+  });
+  q.addEventListener('compositionend', () => applySearch(false));
+  q.addEventListener('search', () => applySearch(true));
+  q.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); applySearch(true); if (touchUI) q.blur(); }
+  });
+  if (qClear) qClear.onclick = () => { q.value = ''; applySearch(false); if (!touchUI) q.focus(); else q.blur(); };
+
+  // нижняя панель: при прокрутке вниз сжимается, при прокрутке вверх — раскрывается (APK, сайт, Telegram)
+  let navLastY = window.scrollY;
+  const rootEl = document.documentElement;
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY, dy = y - navLastY;
+    if (Math.abs(dy) < 8) return;
+    navLastY = y;
+    const want = dy > 0 && y > 140;
+    if (rootEl.classList.contains('nav-compact') !== want) {
+      rootEl.classList.toggle('nav-compact', want);
+      rootEl.classList.toggle('tg-compact', want);
+    }
+  }, { passive: true });
+
+  // при открытой клавиатуре на телефоне/APK скрываем нижнюю панель, чтобы она не закрывала поиск
+  let maxVh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  const syncKbd = () => {
+    if (window.innerWidth > 1000) { rootEl.classList.remove('kbd-open'); return; }
+    const ae = document.activeElement;
+    const textFocus = !!(ae && ((ae.tagName === 'INPUT' && ae.type !== 'range' && ae.type !== 'checkbox' && ae.type !== 'radio') || ae.tagName === 'TEXTAREA'));
+    const vv = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    if (vv > maxVh) maxVh = vv;
+    rootEl.classList.toggle('kbd-open', textFocus || (maxVh - vv > 150));
+  };
+  document.addEventListener('focusin', syncKbd);
+  document.addEventListener('focusout', () => setTimeout(syncKbd, 60));
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', syncKbd);
+  window.addEventListener('resize', syncKbd);
   $('#addBtn').onclick = () => openEditor(null);
   // кнопка «Наверх»: только когда страница пролистана далеко и вы листаете обратно вверх —
   // пока читаете вниз, она спрятана и не закрывает оценки и кнопки у правого края
@@ -5465,6 +5684,15 @@ async function init() {
   // вход через Telegram: синхронизация оценок (sync.js); в Telegram — ссылки из бота, файл от бота и т. п. (tg.js)
   if (window.KinoraSync) KinoraSync.start();
   if (window.KinoraTG) KinoraTG.started();
+
+  // фоновая индексация поиска порциями, чтобы первый ввод на слабых телефонах не тормозил
+  let idx = 0;
+  const stepIdx = () => {
+    const end = Math.min(idx + 350, S.movies.length);
+    for (; idx < end; idx++) prepSearch(S.movies[idx]);
+    if (idx < S.movies.length) setTimeout(stepIdx, 30);
+  };
+  setTimeout(stepIdx, 300);
 }
 
 init();

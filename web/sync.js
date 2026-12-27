@@ -75,6 +75,7 @@
       ls.set('kc_sync_base', { uid: String(acc.uid), r: mapFp(res.ratings || {}), my: mapFp(byId(res.custom || [])), col: mapFp(byId(res.colls || [])) });
       lastAt = Date.now(); ls.set('kc_sync_at', lastAt);
       setState('ok');
+      if (typeof kinoraRefreshRating === 'function') kinoraRefreshRating();
       if (!quiet) toast(diff ? '🔄 Оценки синхронизированы' : '✅ Всё уже синхронизировано');
     } catch (e) {
       if (e.auth && !tgOn()) { ls.del('kc_auth'); ls.del('kc_sync_base'); toast('⚠ Вход в Kinora истёк — войдите через Telegram ещё раз', 'warn'); }
@@ -181,7 +182,20 @@
   }
 
   let panelRoot = null;
-  function refreshPanel() { if (panelRoot && panelRoot.isConnected) { const s = panelRoot.querySelector('.acc-sec'); if (s) { s.outerHTML = html(); wire(panelRoot); } } }
+  function refreshPanel() {
+    if (panelRoot && panelRoot.isConnected) {
+      const s = panelRoot.querySelector('.acc-sec');
+      if (s) { s.outerHTML = html(); wire(panelRoot); }
+      const b = panelRoot.querySelector('.acc-box');
+      if (b && !s) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = html();
+        const nb = tmp.querySelector('.acc-box');
+        if (nb) { b.replaceWith(nb); wireWait(panelRoot); wire(panelRoot); }
+      }
+    }
+    if (typeof kinoraRefreshRating === 'function') kinoraRefreshRating();
+  }
   function html() {
     const acc = account();
     let body;
@@ -219,12 +233,26 @@
   // вернулись из Telegram (на iPhone страница могла восстановиться из кэша или получить фокус без перезагрузки)
   ['pageshow', 'focus'].forEach(ev => window.addEventListener(ev, () => { if (!tgOn() && !auth() && pending()) { stopPoll(); startPoll(); } }));
 
+  async function leaderboard() {
+    const a = auth();
+    try {
+      const res = await post('leaderboard', a || {});
+      if (res && Array.isArray(res.list)) ls.set('kc_leaderboard', { at: Date.now(), data: res });
+      return { data: res, cached: false, offline: false };
+    } catch {
+      const c = ls.get('kc_leaderboard');
+      return { data: c ? c.data : null, cached: !!c, cachedAt: c ? c.at : 0, offline: true };
+    }
+  }
+
   window.KinoraSync = {
-    html, wire,
+    html, wire, login, sync, leaderboard,
     // app.js вызывает после каждого сохранения оценок, своих фильмов и коллекций
     dirty() { if (!applying) schedule(); },
     // после загрузки данных при запуске
     start() { lastAt = ls.get('kc_sync_at') || 0; if (auth()) sync(); else if (!tgOn() && pending()) startPoll(); },
     get on() { return !!auth(); },
+    get account() { return account(); },
+    get pending() { return pending(); },
   };
 })();

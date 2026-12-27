@@ -189,7 +189,13 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .search:focus-within { width: 420px; border-color: rgba(139, 123, 255, .6); box-shadow: 0 0 0 4px rgba(139, 123, 255, .1); }
 .search svg { width: 16px; height: 16px; color: var(--dim); flex: none; }
 .search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; }
+.search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 .search input::placeholder { color: var(--dim); }
+.search-clear {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  font-size: 11px; color: var(--muted); background: var(--ghost2); transition: background .2s, color .2s;
+}
+.search-clear:hover { background: var(--accent-soft); color: var(--text); }
 .search kbd { font: 600 10.5px var(--sans); color: var(--dim); padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line2); white-space: nowrap; }
 
 .btn {
@@ -959,88 +965,89 @@ body:not(.v-all) .main { padding-top: 84px; }
 /* ================= ПЛАНШЕТ И УЗКОЕ ОКНО ================= */
 /* шапка не должна вылезать за экран: сначала короткие подписи и круглая «Добавить», затем логотип без названия
    (порог 1460: на частых ноутбучных 1366 px полные подписи уже не помещались) */
-@media (max-width: 1460px) {
+@media (max-width: 1560px) {
   .tabs .t-full { display: none; }
   .tabs .t-short { display: inline; }
   #addBtn { flex: none; width: 40px; padding: 0; font-size: 0; gap: 0; }
 }
-@media (max-width: 1180px) {
+@media (max-width: 1240px) {
   .logo-word { display: none; }
-  /* 1001–1180 px: всё ещё вкладки в шапке — ужимаем отступы и поиск */
+  /* 1001–1240 px: всё ещё вкладки в шапке — ужимаем отступы и поиск */
   .top { gap: 12px; }
   .tabs button { padding: 0 8px; }
   .search { min-width: 130px; }
 }
-/* до 1000 px (планшет, телефон в любой ориентации, узкое окно) вкладки — нижняя панель с иконками:
-   пять вкладок, поиск и четыре кнопки в шапку уже не помещаются */
+/* до 1000 px (APK, планшет, телефон, Telegram): нижняя панель в стиле Telegram — полупрозрачная стеклянная капсула,
+   мягкое размытие, крупные значки, активная вкладка цветом и капсулой, сжатие при прокрутке вниз */
 @media (max-width: 1000px) {
-  body { padding-bottom: calc(82px + var(--sab)); }
+  body { padding-bottom: calc(92px + var(--sab)); }
   .search, .search:focus-within { width: auto; flex: 1; }
   .search + .icon-btn, .icon-btn + .icon-btn { margin-left: -6px; }
   /* размытие у шапки сломало бы нижнюю панель вкладок (она внутри шапки), поэтому плотный фон */
   .top.scrolled, :root[data-theme="light"] .top.scrolled { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(var(--bg-rgb), .97); }
-  /* «жидкое стекло»: прозрачная капсула над контентом — сквозь неё видны размытые и насыщенные постеры,
-     по кромке бегут блики (сверху слева и снизу справа), снизу внутри — мягкое свечение, как у толстого стекла */
   .tabs {
-    --gl-tint: rgba(var(--bg-rgb), .34); --gl-shine: rgba(255, 255, 255, .5); --gl-rim: rgba(255, 255, 255, .1);
+    --tb-bg: rgba(var(--bg-rgb), .52);
     position: fixed; z-index: 40; left: 0; right: 0; margin: 0 auto; gap: 0;
-    bottom: calc(10px + var(--sab)); width: min(calc(100% - 28px), 420px); height: 62px; padding: 5px;
-    border-radius: 31px; isolation: isolate;
+    bottom: calc(8px + var(--sab)); width: min(calc(100% - 16px), 500px); height: 66px; padding: 5px;
+    border-radius: 34px; isolation: isolate;
     background:
-      radial-gradient(120% 90% at 50% 120%, rgba(255, 255, 255, .12), transparent 60%),
-      linear-gradient(180deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .015) 50%, rgba(255, 255, 255, .05)),
-      var(--gl-tint);
-    backdrop-filter: blur(14px) saturate(2.1) brightness(1.08); -webkit-backdrop-filter: blur(14px) saturate(2.1) brightness(1.08);
-    box-shadow:
-      inset 0 1px 1px rgba(255, 255, 255, .28), inset 0 -1px 1px rgba(255, 255, 255, .1),
-      inset 0 -10px 18px -12px rgba(255, 255, 255, .22), inset 0 8px 14px -10px rgba(255, 255, 255, .14),
-      0 18px 40px -14px rgba(0, 0, 0, .7), 0 3px 10px rgba(0, 0, 0, .22);
+      linear-gradient(100deg, color-mix(in srgb, var(--accent) 10%, transparent), transparent 45%, color-mix(in srgb, var(--accent2) 8%, transparent)),
+      linear-gradient(180deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, .015)),
+      var(--tb-bg);
+    backdrop-filter: blur(22px) saturate(1.65); -webkit-backdrop-filter: blur(22px) saturate(1.65);
+    border: 1px solid rgba(255, 255, 255, .14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 14px 36px -10px rgba(0, 0, 0, .62), 0 2px 8px rgba(0, 0, 0, .22);
+    transition: height .4s var(--ease), width .4s var(--ease), bottom .4s var(--ease), transform .3s var(--ease), opacity .25s ease, background .4s ease;
   }
-  /* кромка-преломление: светлая полоска 1px, ярче всего на изгибах */
-  .tabs::before, .tab-ind::before {
-    content: ''; position: absolute; inset: 0; z-index: 2; padding: 1px; border-radius: inherit; pointer-events: none;
-    background: linear-gradient(135deg, var(--gl-shine), var(--gl-rim) 28%, rgba(255, 255, 255, .03) 50%, var(--gl-rim) 72%, rgba(255, 255, 255, .38));
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  .tabs button {
+    flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0 2px;
+    border-radius: 28px; font-size: clamp(9.2px, 2.35vw, 11px); font-weight: 650; letter-spacing: -.01em;
+    color: rgba(240, 242, 250, .86); text-shadow: none;
+    transition: color .25s ease, gap .4s var(--ease);
   }
-  /* блик на верхней половине, как на выпуклом стекле */
-  .tabs::after {
-    content: ''; position: absolute; z-index: 0; inset: 2px 22px auto; height: 42%; border-radius: 30px 30px 60% 60% / 30px 30px 100% 100%;
-    background: linear-gradient(180deg, rgba(255, 255, 255, .14), transparent); pointer-events: none;
+  .tabs button > span {
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    max-height: 15px; transition: opacity .25s ease, max-height .4s var(--ease), transform .4s var(--ease);
   }
-  .tabs button { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0; font-size: 10px; font-weight: 650; letter-spacing: 0; border-radius: 26px; color: rgba(238, 240, 250, .7); text-shadow: 0 1px 3px rgba(0, 0, 0, .55); }
-  .tabs .t-ico { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .45)); }
-  .tabs .t-ico { display: block; width: 21px; height: 21px; transition: transform .45s cubic-bezier(.3, 1.6, .5, 1), filter .3s; }
+  .tabs .t-ico {
+    display: block; width: 23px; height: 23px; stroke-width: 1.9; filter: none;
+    transition: transform .4s var(--ease), width .4s var(--ease), height .4s var(--ease);
+  }
   .tabs button.on { color: var(--accent2); }
-  .tabs button.on .t-ico { transform: translateY(-1px) scale(1.1); filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 70%, transparent)); }
-  .tabs button:active .t-ico { transform: scale(.88); }
-  /* активная вкладка — капля стекла внутри панели: перетекает к нажатой кнопке и на ходу чуть растягивается */
+  .tabs button.on .t-ico { transform: none; filter: none; stroke-width: 2.15; }
+  .tabs button:active .t-ico { transform: scale(.9); }
   .tab-ind {
-    --gl-shine: rgba(255, 255, 255, .6); --gl-rim: rgba(255, 255, 255, .14);
-    top: 5px; bottom: 5px; height: auto; border-radius: 26px; z-index: 0;
+    top: 5px; bottom: 5px; height: auto; border-radius: 28px; z-index: 0;
     background:
-      radial-gradient(90% 70% at 50% 110%, color-mix(in srgb, var(--accent) 34%, transparent), transparent 70%),
-      linear-gradient(180deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, .05) 60%, rgba(255, 255, 255, .1));
-    box-shadow: inset 0 1px 1px rgba(255, 255, 255, .35), inset 0 -6px 12px -8px rgba(255, 255, 255, .3), 0 6px 16px -8px rgba(0, 0, 0, .55);
-    transition: left .55s cubic-bezier(.3, 1.35, .5, 1), width .55s cubic-bezier(.3, 1.35, .5, 1), transform .3s var(--ease);
+      radial-gradient(85% 95% at 50% 100%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 75%),
+      rgba(255, 255, 255, .09);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09);
+    transition: left .48s var(--ease), width .48s var(--ease), transform .32s var(--ease);
   }
-  .tab-ind.stretch { transform: scale(1.1, .9); }
+  .tab-ind.stretch { transform: scale(1.04, .96); }
+  /* компактный режим при прокрутке вниз (работает в APK, браузере и Telegram): только значки */
+  :root.nav-compact .tabs, :root.tg-compact .tabs { height: 50px; width: min(calc(100% - 76px), 340px); bottom: calc(8px + var(--sab)); }
+  :root.nav-compact .tabs button, :root.tg-compact .tabs button { gap: 0; }
+  :root.nav-compact .tabs button > span, :root.tg-compact .tabs button > span { opacity: 0; max-height: 0; transform: translateY(4px); }
+  :root.nav-compact .tabs .t-ico, :root.tg-compact .tabs .t-ico { width: 22px; height: 22px; }
+  /* когда открыта экранная клавиатура (поиск на APK/телефоне) — панель мягко прячется и не перекрывает результаты */
+  :root.kbd-open .tabs { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
   :root[data-theme="light"] .tabs {
-    --gl-tint: rgba(255, 255, 255, .34); --gl-shine: rgba(255, 255, 255, 1); --gl-rim: rgba(255, 255, 255, .55);
-    box-shadow:
-      inset 0 1px 1px rgba(255, 255, 255, .9), inset 0 -10px 18px -12px rgba(255, 255, 255, .7),
-      0 16px 36px -14px rgba(24, 28, 70, .38), 0 2px 8px rgba(24, 28, 70, .1);
+    --tb-bg: rgba(255, 255, 255, .64);
+    border-color: rgba(20, 24, 60, .09);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), 0 14px 34px -12px rgba(24, 28, 70, .32), 0 2px 8px rgba(24, 28, 70, .08);
   }
-  :root[data-theme="light"] .tabs button { text-shadow: 0 1px 2px rgba(255, 255, 255, .8); }
-  :root[data-theme="light"] .tabs .t-ico { filter: none; }
-  :root[data-theme="light"] .tabs button:not(.on) { color: #3d4257; }
+  :root[data-theme="light"] .tabs button { text-shadow: none; }
+  :root[data-theme="light"] .tabs button:not(.on) { color: #2b3044; }
   :root[data-theme="light"] .tabs button.on { color: var(--accent); }
   :root[data-theme="light"] .tab-ind {
-    --gl-shine: #fff; --gl-rim: rgba(255, 255, 255, .8);
-    background: radial-gradient(90% 70% at 50% 110%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 70%), rgba(255, 255, 255, .55);
-    box-shadow: inset 0 1px 1px #fff, 0 4px 14px -4px rgba(24, 28, 70, .25);
+    background: radial-gradient(85% 95% at 50% 100%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 75%), color-mix(in srgb, var(--accent) 9%, rgba(255, 255, 255, .6));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), 0 2px 8px -4px rgba(24, 28, 70, .18);
   }
-  #toasts { bottom: calc(80px + var(--sab)); }
+  #toasts { bottom: calc(86px + var(--sab)); }
+  :root.nav-compact #toasts, :root.tg-compact #toasts { bottom: calc(68px + var(--sab)); }
+  /* на Android WebView убираем тяжёлое размытие на каждом значке постера — прокрутка становится заметно плавнее */
+  .flags i { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(9, 9, 15, .86); }
 
   /* фильтры: категории — одна лента во всю ширину (листается пальцем), под ней выпадающие списки */
   .tb-row { flex-wrap: wrap; gap: 10px; }
@@ -1608,7 +1615,7 @@ body.cols3 .dens-btn .d3 { display: block; }
 
   /* кнопка «2 / 3 в ряд» */
   .dens-btn { display: grid; }
-  body.v-stats .dens-btn, body.v-coll .dens-btn { display: none; }
+  body.v-stats .dens-btn, body.v-coll .dens-btn, body.v-rating .dens-btn { display: none; }
   body.cols3 .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 8px; }
   body.cols3 .poster { border-radius: 9px; }
   body.cols3 .card .ct { margin-top: 7px; font-size: 12px; }
@@ -2431,65 +2438,89 @@ body.cols3 .dens-btn .d3 { display: block; }
 .tg-ml h4 { margin: 0; color: var(--text); font-size: 16px; }
 .tg-ml .g-ch-row { justify-content: center; flex-wrap: wrap; }
 
-/* ===== Telegram: нижняя панель — широкая тонированная капсула, крупные значки, активная вкладка цветом и мягкой подложкой ===== */
-@media (max-width: 1000px) {
-  :root.tg .tabs {
-    --tb-bg: rgba(var(--bg-rgb), .58);
-    width: min(calc(100% - 20px), 460px); height: 68px; padding: 5px; bottom: calc(8px + var(--sab)); border-radius: 34px;
-    background:
-      linear-gradient(100deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 45%, color-mix(in srgb, var(--accent2) 7%, transparent)),
-      linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .015)),
-      var(--tb-bg);
-    backdrop-filter: blur(22px) saturate(1.5); -webkit-backdrop-filter: blur(22px) saturate(1.5);
-    border: 1px solid rgba(255, 255, 255, .13);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 32px -10px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .2);
-    transition: height .45s cubic-bezier(.22, 1, .36, 1), width .45s cubic-bezier(.22, 1, .36, 1), bottom .45s cubic-bezier(.22, 1, .36, 1), background .4s ease;
-  }
-  :root.tg .tabs::before, :root.tg .tabs::after, :root.tg .tab-ind::before { display: none; }
-  :root.tg .tabs button {
-    gap: 4px; border-radius: 28px; font-size: 11.5px; font-weight: 650; letter-spacing: .1px;
-    color: rgba(240, 242, 250, .9); text-shadow: none;
-    transition: color .3s ease, gap .45s cubic-bezier(.22, 1, .36, 1);
-  }
-  :root.tg .tabs button > span { max-height: 15px; transition: opacity .3s ease, max-height .45s cubic-bezier(.22, 1, .36, 1), transform .45s cubic-bezier(.22, 1, .36, 1); }
-  :root.tg .tabs .t-ico { width: 25px; height: 25px; stroke-width: 1.9; filter: none; transition: transform .45s cubic-bezier(.22, 1, .36, 1), width .45s cubic-bezier(.22, 1, .36, 1), height .45s cubic-bezier(.22, 1, .36, 1); }
-  :root.tg .tabs button.on { color: var(--accent2); }
-  :root.tg .tabs button.on .t-ico { transform: none; filter: none; stroke-width: 2.1; }
-  :root.tg .tabs button:active .t-ico { transform: scale(.9); }
-  /* подложка активной вкладки */
-  :root.tg .tab-ind {
-    top: 5px; bottom: 5px; border-radius: 28px;
-    background:
-      radial-gradient(80% 90% at 50% 100%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 75%),
-      rgba(255, 255, 255, .085);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07);
-    transition: left .5s cubic-bezier(.22, 1, .36, 1), width .5s cubic-bezier(.22, 1, .36, 1), transform .35s cubic-bezier(.22, 1, .36, 1);
-  }
-  :root.tg .tab-ind.stretch { transform: scale(1.04, .96); }
-  /* компактный режим при прокрутке вниз: только значки */
-  :root.tg.tg-compact .tabs { height: 52px; width: min(calc(100% - 90px), 310px); bottom: calc(8px + var(--sab)); }
-  :root.tg.tg-compact .tabs button { gap: 0; }
-  :root.tg.tg-compact .tabs button > span { opacity: 0; max-height: 0; transform: translateY(4px); }
-  :root.tg.tg-compact .tabs .t-ico { width: 23px; height: 23px; }
-  :root.tg body { padding-bottom: calc(92px + var(--sab)); }
-  :root.tg #toasts { bottom: calc(86px + var(--sab)); }
-  :root.tg.tg-compact #toasts { bottom: calc(68px + var(--sab)); }
-  /* светлая тема */
-  :root.tg[data-theme="light"] .tabs {
-    --tb-bg: rgba(255, 255, 255, .7);
-    border-color: rgba(20, 24, 60, .08);
-    box-shadow: inset 0 1px 0 #fff, 0 12px 30px -12px rgba(24, 28, 70, .32), 0 2px 6px rgba(24, 28, 70, .08);
-  }
-  :root.tg[data-theme="light"] .tabs button { text-shadow: none; }
-  :root.tg[data-theme="light"] .tabs button:not(.on) { color: #2b3044; }
-  :root.tg[data-theme="light"] .tabs button.on { color: var(--accent); }
-  :root.tg[data-theme="light"] .tab-ind {
-    background: radial-gradient(80% 90% at 50% 100%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 75%), color-mix(in srgb, var(--accent) 8%, rgba(255, 255, 255, .5));
-    box-shadow: none;
-  }
-}
 @media (max-width: 1000px) and (prefers-reduced-motion: reduce) {
-  :root.tg .tabs, :root.tg .tab-ind, :root.tg .tabs button > span, :root.tg .tabs .t-ico { transition: none; }
+  .tabs, .tab-ind, .tabs button > span, .tabs .t-ico { transition: none; }
+}
+
+/* ===== пустой поиск и рейтинг зрителей ===== */
+.empty-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px; }
+
+.rating { padding: 20px var(--pad) 90px; display: flex; flex-direction: column; gap: 18px; max-width: 980px; }
+.rt-hero {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 20px;
+  padding: 20px 24px; border-radius: 20px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, var(--card)), color-mix(in srgb, var(--cyan) 9%, var(--card)));
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line2));
+  animation: fadeUp .45s var(--ease) both;
+}
+.rt-hero-t { min-width: 0; flex: 1 1 280px; }
+.rt-hero-t small { display: block; color: var(--accent2); font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+.rt-hero-t b { display: block; margin-top: 4px; font: 800 22px/1.2 var(--display); letter-spacing: -.02em; }
+.rt-hero-t p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+.rt-hero-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.rt-podium { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.rt-pod {
+  --p1: #f5c518; --p2: #ffcf5c;
+  position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px;
+  padding: 20px 16px 18px; border-radius: 20px; background: var(--card); border: 1px solid color-mix(in srgb, var(--p1) 36%, var(--line));
+  box-shadow: 0 18px 36px -24px color-mix(in srgb, var(--p1) 55%, transparent);
+  animation: fadeUp .5s var(--ease) both;
+}
+.rt-pod.p2 { --p1: #b8c4d9; --p2: #e4eaf4; }
+.rt-pod.p3 { --p1: #d48b52; --p2: #f0a868; }
+.rt-pod.me { box-shadow: 0 0 0 2px var(--accent), 0 18px 36px -20px color-mix(in srgb, var(--accent) 55%, transparent); }
+.rt-medal { font-size: 28px; line-height: 1; }
+.rt-av {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%;
+  font: 800 18px var(--display); color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--cyan));
+  box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--accent) 80%, transparent);
+}
+.rt-pod .rt-av { width: 54px; height: 54px; font-size: 20px; background: linear-gradient(135deg, var(--p1), var(--p2)); color: #16141d; }
+.rt-name { max-width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: 700 16px/1.25 var(--display); }
+.rt-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt-me-tag { flex: none; padding: 2px 7px; border-radius: 999px; font: 700 10.5px var(--sans); color: var(--ink); background: var(--accent); }
+.rt-plus { flex: none; font-size: 13px; }
+.rt-count { font: 900 32px/1 var(--display); letter-spacing: -.03em; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.rt-sub { color: var(--muted); font-size: 12px; font-weight: 600; }
+
+.rt-list { display: flex; flex-direction: column; gap: 8px; }
+.rt-row {
+  display: grid; grid-template-columns: 34px 40px minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  padding: 11px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--line);
+  animation: fadeUp .45s var(--ease) both;
+}
+.rt-row.me { background: color-mix(in srgb, var(--accent) 12%, var(--card)); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.rt-rk { font: 800 15px var(--display); color: var(--dim); text-align: center; font-variant-numeric: tabular-nums; }
+.rt-row .rt-av { width: 40px; height: 40px; font-size: 15px; }
+.rt-info { min-width: 0; }
+.rt-info .rt-name { justify-content: flex-start; font-size: 15px; }
+.rt-bar { height: 5px; margin-top: 6px; border-radius: 999px; background: var(--card3); overflow: hidden; }
+.rt-bar i { display: block; height: 100%; border-radius: inherit; background: var(--grad); }
+.rt-meta { margin-top: 4px; color: var(--muted); font-size: 12px; }
+.rt-val { text-align: right; font-variant-numeric: tabular-nums; }
+.rt-val b { display: block; font: 800 20px/1.1 var(--display); color: var(--text); }
+.rt-val small { color: var(--dim); font-size: 11px; font-weight: 600; }
+
+:root[data-theme="light"] .rt-hero { background: linear-gradient(135deg, rgba(107, 89, 242, .12), rgba(79, 216, 255, .1)), #fff; box-shadow: var(--lift); }
+:root[data-theme="light"] .rt-pod, :root[data-theme="light"] .rt-row { background: #fff; box-shadow: var(--lift); }
+:root[data-theme="light"] .rt-row.me { background: color-mix(in srgb, var(--accent) 8%, #fff); }
+
+@media (max-width: 640px) {
+  .rating { padding: 14px var(--pad) 40px; gap: 12px; }
+  .rt-hero { padding: 16px; border-radius: 16px; }
+  .rt-hero-t b { font-size: 19px; }
+  .rt-podium { grid-template-columns: 1fr; gap: 10px; }
+  .rt-pod { flex-direction: row; text-align: left; padding: 12px 14px; gap: 12px; }
+  .rt-pod .rt-av { width: 44px; height: 44px; font-size: 17px; flex: none; }
+  .rt-pod-body { flex: 1; min-width: 0; }
+  .rt-pod-body .rt-name { justify-content: flex-start; font-size: 15px; }
+  .rt-pod-stat { text-align: right; flex: none; }
+  .rt-count { font-size: 24px; }
+  .rt-row { grid-template-columns: 26px 36px minmax(0, 1fr) auto; gap: 10px; padding: 10px 12px; }
+  .rt-row .rt-av { width: 36px; height: 36px; font-size: 14px; }
+  .rt-val b { font-size: 18px; }
 }
 
 /* ===== окно игр на телефоне: нижняя панель остаётся видна поверх него ===== */
