@@ -158,6 +158,7 @@
     pollOnce();
   }
   async function login(root) {
+    panelRoot = root;
     let st;
     try { st = await post('login/start', {}); } catch { toast('⚠ Нет связи с сервером Kinora. Проверьте интернет', 'warn'); return; }
     ls.set(PEND, { code: st.code, link: st.link, at: Date.now() });
@@ -167,9 +168,15 @@
     wireWait(root);
     stopPoll(); startPoll();
   }
+  function tgDeepLink(link) {
+    const m = String(link || '').match(/^https:\/\/t\.me\/([^/?#]+)\?start=([^&#]+)/);
+    return m ? `tg://resolve?domain=${encodeURIComponent(m[1])}&start=${encodeURIComponent(m[2])}` : '';
+  }
   function waitHtml(link) {
-    return `<p class="s-note">Откроется Telegram — нажмите там <b>«Запустить»</b>, а потом <b>«Да, войти»</b> и вернитесь сюда. Если Telegram не открылся, откройте ссылку на телефоне или компьютере, где он есть:<br><a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a></p>
-      <p class="s-note">⏳ Жду подтверждения…</p><button class="btn" data-acc-cancel>Отмена</button>`;
+    const deep = !(window.chrome && window.chrome.webview) ? tgDeepLink(link) : '';
+    return `<p class="s-note">Откроется Telegram — нажмите там <b>«Запустить»</b>, а потом <b>«Да, войти»</b> и вернитесь сюда.</p>
+      <div class="bk-acts">${deep ? `<a class="btn sm accent" href="${esc(deep)}">✈ Открыть Telegram</a>` : ''}<a class="btn sm${deep ? '' : ' accent'}" href="${esc(link)}" target="_blank" rel="noopener">Открыть ссылку t.me</a><button class="btn sm ghost" data-acc-cancel>Отмена</button></div>
+      <p class="s-note">⏳ Жду подтверждения…</p>`;
   }
   function wireWait(root) {
     const cancel = root.querySelector('[data-acc-cancel]');
