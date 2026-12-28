@@ -13,8 +13,9 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } },
     del(k) { try { localStorage.removeItem(k); } catch { } },
   };
-  // kc_api — только для проверки на своём компьютере
-  const API = ls.get('kc_api') || 'https://kinora.murcon.pw:8443/api/';
+  // kc_api — адрес API сервера (при размещении на своём домене работает /api/)
+  const ownHost = /^https?:$/.test(location.protocol) && !/^(kino\.app|appassets\.androidplatform\.net|localhost|127\.0\.0\.1)$/.test(location.hostname) && !location.hostname.endsWith('.github.io');
+  const API = ls.get('kc_api') || (ownHost ? '/api/' : 'https://kinora.185-70-184-64.sslip.io/api/');
   const tgOn = () => !!(window.KinoraTG && KinoraTG.initData && KinoraTG.syncOn);
   const auth = () => tgOn() ? { initData: KinoraTG.initData } : (ls.get('kc_auth') || {}).token ? { token: ls.get('kc_auth').token } : null;
   const account = () => tgOn() ? { uid: String((KinoraTG.user || {}).id || ''), name: (KinoraTG.user || {}).first_name || 'Telegram' } : ls.get('kc_auth');
@@ -27,6 +28,7 @@
 
   let busy = false, again = false, applying = false, timer = null, lastAt = 0, state = '', loginPoll = null;
   const post = async (path, body) => {
+    if (!API) throw Object.assign(new Error('no_server'), { noServer: true });
     const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (r.status === 401) throw Object.assign(new Error('auth'), { auth: true });
@@ -197,6 +199,9 @@
     if (typeof kinoraRefreshRating === 'function') kinoraRefreshRating();
   }
   function html() {
+    if (!API) {
+      return '<section class="s-sec acc-sec"><h4>Аккаунт</h4><div class="acc-box"><p class="s-note">Сервер синхронизации пока не подключён — оценки и коллекции сохраняются локально на этом устройстве.</p></div></section>';
+    }
     const acc = account();
     let body;
     if (tgOn()) {
@@ -234,6 +239,7 @@
   ['pageshow', 'focus'].forEach(ev => window.addEventListener(ev, () => { if (!tgOn() && !auth() && pending()) { stopPoll(); startPoll(); } }));
 
   async function leaderboard() {
+    if (!API) return { data: null, cached: false, offline: false, noServer: true };
     const a = auth();
     try {
       const res = await post('leaderboard', a || {});
@@ -250,8 +256,9 @@
     // app.js вызывает после каждого сохранения оценок, своих фильмов и коллекций
     dirty() { if (!applying) schedule(); },
     // после загрузки данных при запуске
-    start() { lastAt = ls.get('kc_sync_at') || 0; if (auth()) sync(); else if (!tgOn() && pending()) startPoll(); },
+    start() { lastAt = ls.get('kc_sync_at') || 0; if (!API) return; if (auth()) sync(); else if (!tgOn() && pending()) startPoll(); },
     get on() { return !!auth(); },
+    get hasApi() { return !!API; },
     get account() { return account(); },
     get pending() { return pending(); },
   };

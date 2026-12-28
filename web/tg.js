@@ -14,7 +14,8 @@
   const SYNC = { kc_ratings: 'r', kc_custom: 'my', kc_colls: 'col', kc_ach: 'ach', kc_games: 'gm', kc_tourn: 'tr', kc_rec_hide: 'rh', kc_play: 'pl' };
   // сервер оплаты звёздами (tools/server/kinora_pay.py) есть только на своём сервере; с GitHub Pages игры без лимита
   // kc_api_tg — только для проверки на своём компьютере
-  const API = location.hostname === 'kinora.murcon.pw' || (() => { try { return localStorage.getItem('kc_api_tg'); } catch { } })() ? '/api/' : '';
+  const ownHost = /^https?:$/.test(location.protocol) && !location.hostname.endsWith('.github.io');
+  const API = ownHost || (() => { try { return localStorage.getItem('kc_api_tg'); } catch { } })() ? '/api/' : '';
   const CHUNK = 3800;
   const ls = {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },

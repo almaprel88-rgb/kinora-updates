@@ -2047,10 +2047,7 @@ async function renderRating(force = false) {
       lbBusy = true;
       try {
         if (window.KinoraSync && KinoraSync.leaderboard) lbCache = await KinoraSync.leaderboard();
-        else {
-          const r = await fetch('https://kinora.murcon.pw:8443/api/leaderboard');
-          lbCache = { data: await r.json(), cached: false, offline: false };
-        }
+        else lbCache = { data: null, cached: false, offline: false, noServer: true };
       } catch {
         lbCache = { data: null, cached: false, offline: true };
       } finally {
@@ -2064,9 +2061,14 @@ async function renderRating(force = false) {
   const list = (res && Array.isArray(res.list)) ? res.list : [];
   const me = (res && res.me) || list.find(x => x.me);
   const totalUsers = (res && res.total) || list.length;
+  const noServer = !!(lbCache && lbCache.noServer);
 
   let heroTitle, heroSub, heroActs = '';
-  if (syncOn) {
+  if (noServer) {
+    heroTitle = `У вас оценено ${localRated} ${plural(localRated, 'фильм', 'фильма', 'фильмов')}`;
+    heroSub = 'Сервер Kinora пока не подключён — добавьте свой сервер, чтобы видеть общий рейтинг и синхронизировать оценки';
+    heroActs = `<button class="btn sm ghost" id="rtRefBtn">Обновить</button>`;
+  } else if (syncOn) {
     if (me) {
       heroTitle = `Вы на ${me.rank} месте из ${totalUsers}`;
       heroSub = `${me.rated} ${plural(me.rated, 'оценённый фильм', 'оценённых фильма', 'оценённых фильмов')} · средняя оценка ${me.avg ? me.avg.toFixed(1) : '—'}${me.favs ? ` · ♥ ${me.favs}` : ''}`;
@@ -2118,7 +2120,7 @@ async function renderRating(force = false) {
       <div class="rt-val"><b>${u.rated}</b><small>${plural(u.rated, 'фильм', 'фильма', 'фильмов')}</small></div>
     </div>`).join('')}</div>` : '';
 
-  const emptyHtml = !list.length && !(lbCache && lbCache.offline)
+  const emptyHtml = !noServer && !list.length && !(lbCache && lbCache.offline)
     ? '<div class="panel"><div class="nodata">В рейтинге пока никого нет — станьте первым, кто войдёт через Telegram и оценит фильм!</div></div>' : '';
 
   rt.innerHTML = `<div class="rt-hero"><div class="rt-hero-t"><small>Рейтинг зрителей${totalUsers ? ` · ${totalUsers} ${plural(totalUsers, 'участник', 'участника', 'участников')}` : ''}</small><b>${heroTitle}</b><p>${heroSub}</p></div><div class="rt-hero-acts">${heroActs}</div></div>${note}${podiumHtml}${listHtml}${emptyHtml}`;
