@@ -193,20 +193,23 @@ window.kinoraUpdProgress = (done, total) => {
   bar.innerHTML = `<span class="upd-ico">⬇</span><span class="upd-t"><b>Загружается обновление</b>${done} из ${total} файлов — можно пользоваться приложением</span>`;
   if (done >= total) setTimeout(() => bar.classList.contains('loading') && bar.remove(), 1500);
 };
-window.kinoraUpdate = () => {
+window.kinoraUpdate = (ver) => {
+  const chk = document.getElementById('updCheckBtn');
+  if (chk) { chk.disabled = false; chk.textContent = '🔄 Проверить обновления'; }
   const old = document.getElementById('updBar');
   if (old && old.classList.contains('loading')) old.remove();
   if (document.getElementById('updBar')) return;
   const bar = document.createElement('div');
   bar.id = 'updBar'; bar.className = 'upd-bar';
-  bar.innerHTML = '<span class="upd-ico">⬆</span><span class="upd-t"><b>Обновление Kinora готово</b>Новые фильмы и улучшения</span>' +
-    '<button class="btn sm accent" data-u="go">Перезапустить</button><button class="upd-x" data-u="no" title="Позже">✕</button>';
+  bar.innerHTML = `<span class="upd-ico">⬆</span><span class="upd-t"><b>Обновление Kinora${ver ? ' v' + ver : ''} готово</b>Новые фильмы и улучшения</span>` +
+    '<button class="btn sm accent" data-u="go">Обновить</button><button class="upd-x" data-u="no" title="Позже">✕</button>';
   bar.onclick = e => {
     const b = e.target.closest('[data-u]');
     if (!b) return;
     if (b.dataset.u === 'no') { bar.remove(); toast('Обновление применится при следующем запуске'); return; }
     if (droid && droid.applyUpdate) droid.applyUpdate();
     else if (host) host.postMessage({ type: 'applyUpdate' });
+    else location.reload();
   };
   document.body.append(bar);
 };
@@ -5721,6 +5724,26 @@ async function init() {
     if (idx < S.movies.length) setTimeout(stepIdx, 30);
   };
   setTimeout(stepIdx, 300);
+
+  // автоматическая проверка новой версии (для открытого окна Windows, сайта и PWA)
+  const manUrl = host ? '../data/manifest.json' : '../manifest.json';
+  let loadedVer = 0, lastManChk = 0;
+  const readManifestVer = async () => {
+    try {
+      const r = await fetch(manUrl + '?t=' + Date.now(), { cache: 'no-store' });
+      const j = r.ok ? await r.json() : null;
+      return j && j.version ? Number(j.version) : 0;
+    } catch { return 0; }
+  };
+  readManifestVer().then(v => { loadedVer = v; });
+  const watchManifest = () => {
+    if (!loadedVer || Date.now() - lastManChk < 30000) return;
+    lastManChk = Date.now();
+    readManifestVer().then(v => { if (v > loadedVer) kinoraUpdate(v); });
+  };
+  setInterval(watchManifest, 120000);
+  window.addEventListener('focus', watchManifest);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') watchManifest(); });
 }
 
 init();
