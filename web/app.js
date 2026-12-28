@@ -2031,7 +2031,7 @@ function rtInitial(name) {
   return esc((s[0] || 'К').toUpperCase());
 }
 function rtUserHtml(u, isMe) {
-  return `<div class="rt-name"><span>${esc(u.name)}</span>${isMe ? '<b class="rt-me-tag">Вы</b>' : ''}${u.plus ? '<span class="rt-plus" title="Kinora+">⭐</span>' : ''}</div>`;
+  return `<div class="rt-name"><span>${esc(u.name)}</span>${u.admin ? '<b class="rt-adm-tag" title="Администратор Kinora">👑 Админ</b>' : ''}${isMe ? '<b class="rt-me-tag">Вы</b>' : ''}${u.plus ? '<span class="rt-plus" title="Kinora+">⭐</span>' : ''}</div>`;
 }
 async function renderRating(force = false) {
   const rt = $('#rating');

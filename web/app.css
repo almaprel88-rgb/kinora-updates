@@ -2481,6 +2481,7 @@ body.cols3 .dens-btn .d3 { display: block; }
 .rt-name { max-width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: 700 16px/1.25 var(--display); }
 .rt-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rt-me-tag { flex: none; padding: 2px 7px; border-radius: 999px; font: 700 10.5px var(--sans); color: var(--ink); background: var(--accent); }
+.rt-adm-tag { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 999px; font: 800 10.5px var(--sans); letter-spacing: .02em; color: #1a1204; background: linear-gradient(135deg, #ffd44f, #ff9f43); box-shadow: 0 3px 10px -4px rgba(255, 190, 60, .8); }
 .rt-plus { flex: none; font-size: 13px; }
 .rt-count { font: 900 32px/1 var(--display); letter-spacing: -.03em; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .rt-sub { color: var(--muted); font-size: 12px; font-weight: 600; }
