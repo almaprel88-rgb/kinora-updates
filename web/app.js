@@ -2563,6 +2563,9 @@ function renderSettings() {
     ${window.KinoraTG ? KinoraTG.settingsHTML() : ''}
     <section class="s-sec">${backupPanel()}</section>
     ${snapsHTML()}
+    ${(host || droid) ? `<section class="s-sec"><h4>Обновления</h4>
+      <p class="s-note" id="updVerNote">Текущая версия данных: проверяю…</p>
+      <div class="bk-acts"><button class="btn" id="updCheckBtn">🔄 Проверить обновления</button><button class="btn ghost" id="updReloadBtn">Обновить экран</button></div></section>` : ''}
     <section class="s-sec"><h4>Справка</h4><button class="btn" data-s="tour">Пройти экскурсию по Kinora</button></section>`;
   $$('[data-theme-set]', body).forEach(b => b.onclick = e => { setTheme(b.dataset.themeSet, e); setTimeout(renderSettings, 50); });
   const ambientButtons = $$('[data-ambient]', body);
@@ -2579,6 +2582,29 @@ function renderSettings() {
     paintAmbient();
   });
   $('[data-s="tour"]', body).onclick = () => { closeSettings(); startTour(); };
+  if (host || droid) {
+    fetch(host ? '../data/manifest.json' : '../manifest.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(m => {
+      const el = $('#updVerNote', body);
+      if (el) el.textContent = m && m.version ? `Установлена версия сборки: v${m.version}` : 'Версия сборки не указана';
+    }).catch(() => { });
+    const chk = $('#updCheckBtn', body), rel = $('#updReloadBtn', body);
+    if (rel) rel.onclick = () => location.reload();
+    if (chk) chk.onclick = async () => {
+      chk.disabled = true; chk.textContent = 'Проверяю…';
+      if (host) {
+        const res = await call('checkUpdate');
+        chk.disabled = false; chk.textContent = '🔄 Проверить обновления';
+        if (!res.error) toast('✅ Установлена последняя версия');
+      } else if (droid && droid.checkUpdate) {
+        window.kinoraUpdNone = () => {
+          chk.disabled = false; chk.textContent = '🔄 Проверить обновления';
+          toast('✅ Установлена последняя версия');
+        };
+        droid.checkUpdate();
+        setTimeout(() => { if (chk.isConnected && chk.disabled) { chk.disabled = false; chk.textContent = '🔄 Проверить обновления'; } }, 6000);
+      }
+    };
+  }
   $$('[data-snap]', body).forEach(b => b.onclick = () => restoreSnapshot(+b.dataset.snap));
   wireBackup(body);
   if (window.KinoraSync) KinoraSync.wire(body);
