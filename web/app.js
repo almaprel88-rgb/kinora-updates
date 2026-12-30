@@ -183,6 +183,7 @@ function cleanRating(r) {
   ['favorite', 'watch', 'done'].forEach(k => { if (k in o) o[k] = !!r[k]; });
   if (Array.isArray(r.views)) o.views = r.views.filter(v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v));
   if ('seasons' in o) { const s = num(r.seasons, 0, 1000); if (s) o.seasons = Math.floor(s); else delete o.seasons; }
+  if ('ep' in o) { const e = num(r.ep, 0, 10000); if (e) o.ep = Math.floor(e); else delete o.ep; }
   if (r.seasonRatings && typeof r.seasonRatings === 'object' && !Array.isArray(r.seasonRatings)) {
     const sr = {};
     for (const [sk, sv] of Object.entries(r.seasonRatings)) {
@@ -370,7 +371,7 @@ function overall(r) {
 }
 const ov = m => overall(R(m.id));
 const hasSeasonData = r => !!(r && r.seasonRatings && Object.values(r.seasonRatings).some(sr => seasonOverall(sr) >= 0 || (sr.comment || '').trim()));
-const isEmpty = r => overall(r) < 0 && !(r.comment || '').trim() && !r.favorite && !r.watch && !(r.views || []).length && !r.seasons && !r.done && !hasSeasonData(r);
+const isEmpty = r => overall(r) < 0 && !(r.comment || '').trim() && !r.favorite && !r.watch && !(r.views || []).length && !r.seasons && !r.ep && !r.done && !hasSeasonData(r);
 function effectiveScores(r) {
   if (!r) return {};
   if (Object.values(r.scores || {}).some(v => v > 0)) return r.scores;
@@ -552,10 +553,16 @@ function badges(el, m) {
     p.insertAdjacentHTML('beforeend', `<div class="score" style="--t1:${t.c1};--t2:${t.c2}" title="${t.name}">${fmt(s)}</div>`);
   }
   const views = (r && r.views || []).length;
+  const ssLbl = r && isSeries(m) && (r.done || r.seasons)
+    ? (r.done ? '✓' : 'S' + r.seasons + (r.ep ? '·E' + r.ep : ''))
+    : '';
+  const ssTitle = r && isSeries(m) && (r.done || r.seasons)
+    ? (r.done ? 'Досмотрен' : `Сезон ${r.seasons}${r.ep ? ', серия ' + r.ep : ' (посмотрено)'}`)
+    : '';
   const flags = (r && r.favorite ? '<i class="fav" title="В избранном">♥</i>' : '') +
     (r && r.watch ? `<i class="wl" title="Смотреть позже">${ICON.bookmark}</i>` : '') +
-    // прогресс сериала: «✓» — досмотрен, «S3» — посмотрено три сезона
-    (r && isSeries(m) && (r.done || r.seasons) ? `<i class="ss" title="${r.done ? 'Досмотрен' : 'Посмотрено сезонов: ' + r.seasons}">${r.done ? '✓' : 'S' + r.seasons}</i>` : '') +
+    // прогресс сериала: «✓» — досмотрен, «S2·E5» — текущий сезон и серия
+    (ssLbl ? `<i class="ss" title="${ssTitle}">${ssLbl}</i>` : '') +
     (views > 1 ? `<i class="rw" title="Смотрели ${views} ${plural(views, 'раз', 'раза', 'раз')}">↻${views}</i>` : '');
   if (flags) p.insertAdjacentHTML('beforeend', `<div class="flags">${flags}</div>`);
 }
@@ -1468,17 +1475,50 @@ function seasonsSectionHTML(m) {
         <small>${s.ep} ${plural(s.ep, 'серия', 'серии', 'серий')}${s.year ? ' · ' + s.year : ''}</small>
       </button>`).join('')}
     </div></div>
+    <div class="ds-chart hidden"></div>
   </div>`;
+}
+
+function watchedEpisodesCount(sm, r) {
+  if (!sm || !r) return 0;
+  if (r.done) return sm.maxEp;
+  const sn = r.seasons || 0, ep = r.ep || 0;
+  if (!sn) return 0;
+  let total = 0;
+  for (const s of sm.list) {
+    if (s.n < sn) total += s.ep;
+    else if (s.n === sn) total += ep > 0 ? Math.min(ep, s.ep) : s.ep;
+  }
+  return Math.min(sm.maxEp, total);
 }
 
 function paintWatchLog(m) {
   const box = $('.wlog', detail);
   if (!box) return;
-  const r = R(m.id) || {}, views = [...(r.views || [])].sort(), ss = r.seasons || 0, sm = seriesMeta(m);
-  box.innerHTML = `${isSeries(m) ? `<div class="wl-row"><span class="wl-l">Сезоны</span>
-      <div class="stepper"><button data-ss="-1" title="Меньше" ${ss ? '' : 'disabled'}>−</button><b>${ss}${sm ? `<em class="st-max">/${sm.count}</em>` : ''}</b><button data-ss="1" title="Больше" ${sm && ss >= sm.count ? 'disabled' : ''}>+</button></div>
-      <span class="wl-h">${plural(ss, 'сезон посмотрен', 'сезона посмотрено', 'сезонов посмотрено')}${sm && !ss ? ` (всего ${sm.count})` : ''}</span>
-      <label class="switch"><input type="checkbox" data-done ${r.done ? 'checked' : ''}><span class="tr"></span>Досмотрел до конца</label></div>` : ''}
+  const r = R(m.id) || {}, views = [...(r.views || [])].sort(), ss = r.seasons || 0, ep = r.ep || 0, sm = seriesMeta(m);
+  const curS = sm && ss ? (sm.list.find(s => s.n === ss) || sm.list[0]) : null;
+  const maxSeasonNum = sm ? sm.list[sm.list.length - 1].n : 0;
+  const curEpMax = curS ? curS.ep : 0;
+  const watchedEp = sm ? watchedEpisodesCount(sm, r) : 0;
+  const epPct = sm && sm.maxEp ? Math.round(watchedEp / sm.maxEp * 100) : 0;
+  const atVeryEnd = !!(sm && (r.done || (curS && curS.n === maxSeasonNum && ep >= curS.ep)));
+
+  box.innerHTML = `${isSeries(m) ? `<div class="wl-row wl-series">
+      <div class="wl-seg">
+        <span class="wl-l">Сезон</span>
+        <div class="stepper"><button data-ss="-1" title="Предыдущий сезон" ${ss ? '' : 'disabled'}>−</button><b>${ss}${sm ? `<em class="st-max">/${sm.count}</em>` : ''}</b><button data-ss="1" title="Следующий сезон" ${sm && ss >= maxSeasonNum ? 'disabled' : ''}>+</button></div>
+      </div>
+      ${sm ? `<div class="wl-seg">
+        <span class="wl-l">Серия</span>
+        <div class="stepper"><button data-ep="-1" title="Предыдущая серия" ${ss && (ep > 0 || ss > sm.list[0].n) ? '' : 'disabled'}>−</button><b>${ep}${curEpMax ? `<em class="st-max">/${curEpMax}</em>` : ''}</b><button data-ep="1" title="Следующая серия" ${atVeryEnd ? 'disabled' : ''}>+</button></div>
+        <button type="button" class="btn sm accent wl-plus" data-ep-next ${atVeryEnd ? 'disabled' : ''}>+1 серия</button>
+      </div>` : `<span class="wl-h">${plural(ss, 'сезон посмотрен', 'сезона посмотрено', 'сезонов посмотрено')}</span>`}
+      <label class="switch"><input type="checkbox" data-done ${r.done ? 'checked' : ''}><span class="tr"></span>Досмотрел до конца</label>
+    </div>
+    ${sm && (ss || r.done) ? `<div class="wl-epbar">
+      <div class="wl-eptrack"><i style="width:${epPct}%"></i></div>
+      <span>${r.done ? `✓ Все ${sm.maxEp} ${plural(sm.maxEp, 'серия просмотрена', 'серии просмотрены', 'серий просмотрено')}` : `${ss ? `S${String(ss).padStart(2, '0')}${ep ? `E${String(ep).padStart(2, '0')}` : ''} · ` : ''}${watchedEp} из ${sm.maxEp} ${plural(sm.maxEp, 'серии', 'серий', 'серий')} (${epPct}%)`}</span>
+    </div>` : ''}` : ''}
     <div class="wl-row"><span class="wl-l">Просмотры</span>
       <div class="wl-views">${views.length ? views.map(v => `<span class="vchip">${dayFmt(v)}<button data-vdel="${v}" title="Убрать">✕</button></span>`).join('') : '<span class="wl-h">ещё не отмечали</span>'}</div>
       <button class="btn sm" data-vadd>+ Сегодня</button>
@@ -1488,13 +1528,103 @@ function paintWatchLog(m) {
 
   const done = msg => { const rr = R(m.id); if (rr) touch(rr); paintWatchLog(m); const c = cards.get(m.id); if (c) badges(c, m); if (msg) toast(msg); };
   $$('[data-ss]', box).forEach(b => b.onclick = () => {
-    const rr = getR(m.id);
-    const next = Math.max(0, (rr.seasons || 0) + +b.dataset.ss);
-    rr.seasons = sm && +b.dataset.ss > 0 ? Math.min(sm.count, next) : next;
+    const rr = getR(m.id), d = +b.dataset.ss;
+    if (sm) {
+      const curIdx = sm.list.findIndex(s => s.n === (rr.seasons || 0));
+      if (d > 0) {
+        const nextS = sm.list[curIdx >= 0 ? Math.min(sm.list.length - 1, curIdx + 1) : 0];
+        rr.seasons = nextS.n;
+        if (rr.ep > nextS.ep) rr.ep = nextS.ep;
+      } else {
+        if (curIdx > 0) {
+          const prevS = sm.list[curIdx - 1];
+          rr.seasons = prevS.n;
+          if (rr.ep > prevS.ep) rr.ep = prevS.ep;
+        } else {
+          rr.seasons = 0; rr.ep = 0;
+        }
+        rr.done = false;
+      }
+    } else {
+      rr.seasons = Math.max(0, (rr.seasons || 0) + d);
+      if (!rr.seasons) { rr.ep = 0; rr.done = false; }
+    }
     done();
   });
+  const stepEpisode = (d, quickBtn = false) => {
+    if (!sm) return;
+    const rr = getR(m.id);
+    const curSIdx = sm.list.findIndex(s => s.n === (rr.seasons || 0));
+    if (d > 0) {
+      if (!rr.seasons || curSIdx < 0) {
+        rr.seasons = sm.list[0].n;
+        rr.ep = 1;
+        rr.done = false;
+        done(`▶ S${String(rr.seasons).padStart(2, '0')}E01`);
+        return;
+      }
+      const sObj = sm.list[curSIdx];
+      const curEp = rr.ep || 0;
+      if (quickBtn && curEp === 0) {
+        if (curSIdx + 1 < sm.list.length) {
+          const ns = sm.list[curSIdx + 1];
+          rr.seasons = ns.n; rr.ep = 1; rr.done = false;
+          done(`▶ Сезон ${ns.n} · Серия 1`);
+        } else {
+          rr.ep = sObj.ep; rr.done = true;
+          done('✓ Все серии просмотрены');
+        }
+        return;
+      }
+      if (curEp < sObj.ep) {
+        rr.ep = curEp + 1;
+        rr.done = false;
+        const msg = rr.ep === sObj.ep && curSIdx === sm.list.length - 1 ? '✓ Последняя серия!' : '';
+        if (rr.ep === sObj.ep && curSIdx === sm.list.length - 1) rr.done = true;
+        done(msg);
+      } else if (curSIdx + 1 < sm.list.length) {
+        const ns = sm.list[curSIdx + 1];
+        rr.seasons = ns.n; rr.ep = 1; rr.done = false;
+        done(`▶ Сезон ${ns.n} · Серия 1`);
+      } else {
+        rr.done = true;
+        done('✓ Сериал досмотрен');
+      }
+    } else {
+      if (!rr.seasons || curSIdx < 0) return;
+      rr.done = false;
+      const sObj = sm.list[curSIdx];
+      const curEp = rr.ep || 0;
+      if (curEp > 1) rr.ep = curEp - 1;
+      else if (curEp === 1) {
+        if (curSIdx > 0) {
+          const ps = sm.list[curSIdx - 1];
+          rr.seasons = ps.n; rr.ep = ps.ep;
+        } else {
+          rr.ep = 0; rr.seasons = 0;
+        }
+      } else if (curSIdx > 0) {
+        const ps = sm.list[curSIdx - 1];
+        rr.seasons = ps.n; rr.ep = ps.ep;
+      } else {
+        rr.seasons = 0; rr.ep = 0;
+      }
+      done();
+    }
+  };
+  $$('[data-ep]', box).forEach(b => b.onclick = () => stepEpisode(+b.dataset.ep, false));
+  const nextEpBtn = $('[data-ep-next]', box);
+  if (nextEpBtn) nextEpBtn.onclick = () => stepEpisode(1, true);
   const dn = $('[data-done]', box);
-  if (dn) dn.onchange = () => { getR(m.id).done = dn.checked; done(dn.checked ? '✓ Сериал досмотрен' : ''); };
+  if (dn) dn.onchange = () => {
+    const rr = getR(m.id);
+    rr.done = dn.checked;
+    if (dn.checked && sm && (!rr.seasons || !rr.ep)) {
+      const last = sm.list[sm.list.length - 1];
+      rr.seasons = last.n; rr.ep = last.ep;
+    }
+    done(dn.checked ? '✓ Сериал досмотрен' : '');
+  };
   const add = k => {
     const rr = getR(m.id);
     if ((rr.views || []).includes(k)) { toast('Этот просмотр уже отмечен'); return; }
@@ -1551,6 +1681,105 @@ function paintSeasonBadges(m) {
     }
   }
   if (allBtn) allBtn.classList.toggle('on', activeSeason == null);
+  paintSeasonChart(m);
+}
+
+function paintSeasonChart(m) {
+  const box = $('.d-seasons', detail);
+  const el = box && $('.ds-chart', box);
+  if (!el) return;
+  const sm = seriesMeta(m);
+  if (!sm || sm.list.length < 2) { el.innerHTML = ''; el.classList.add('hidden'); return; }
+  const r = R(m.id);
+  const pts = sm.list.map(s => ({
+    s,
+    sc: seasonOverall(r && r.seasonRatings && r.seasonRatings[String(s.n)])
+  }));
+  const rated = pts.filter(p => p.sc >= 0);
+  if (rated.length < 2) {
+    el.innerHTML = `<div class="ds-chart-hint">Оцените минимум 2 сезона, чтобы увидеть график динамики оценок</div>`;
+    el.classList.remove('hidden');
+    return;
+  }
+  el.classList.remove('hidden');
+  let best = rated[0], worst = rated[0];
+  for (const p of rated) {
+    if (p.sc > best.sc) best = p;
+    if (p.sc < worst.sc) worst = p;
+  }
+  const avg = Math.round(rated.reduce((a, p) => a + p.sc, 0) / rated.length * 10) / 10;
+  const n = pts.length;
+  const stepX = 46, padX = 26, W = Math.max(280, padX * 2 + Math.max(0, n - 1) * stepX);
+  const H = 128, topY = 20, botY = 100;
+  const xAt = i => n === 1 ? W / 2 : padX + i * ((W - padX * 2) / (n - 1));
+  const yAt = sc => botY - ((Math.max(1, Math.min(10, sc)) - 1) / 9) * (botY - topY);
+
+  let segs = [], curSeg = [];
+  pts.forEach((p, i) => {
+    const x = xAt(i);
+    if (p.sc >= 0) curSeg.push([x, yAt(p.sc), p]);
+    else if (curSeg.length) { segs.push(curSeg); curSeg = []; }
+  });
+  if (curSeg.length) segs.push(curSeg);
+
+  const uid = 'dc_' + m.id.replace(/[^a-z0-9]/gi, '');
+  const gridY = [10, 7, 4, 1].map(v => {
+    const y = yAt(v).toFixed(1);
+    return `<line x1="16" y1="${y}" x2="${W}" y2="${y}" class="dc-grid"/><text x="2" y="${+y + 3}" class="dc-ylbl">${v}</text>`;
+  }).join('');
+
+  const paths = segs.map(seg => {
+    if (seg.length < 2) return '';
+    const linePts = seg.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const areaPts = `${seg[0][0].toFixed(1)},${botY} ${linePts} ${seg[seg.length - 1][0].toFixed(1)},${botY}`;
+    return `<polygon points="${areaPts}" fill="url(#${uid})" class="dc-area"/><polyline points="${linePts}" class="dc-line"/>`;
+  }).join('');
+
+  let bridges = '';
+  for (let i = 0; i < segs.length - 1; i++) {
+    const a = segs[i][segs[i].length - 1], b = segs[i + 1][0];
+    bridges += `<line x1="${a[0].toFixed(1)}" y1="${a[1].toFixed(1)}" x2="${b[0].toFixed(1)}" y2="${b[1].toFixed(1)}" class="dc-dash"/>`;
+  }
+
+  const nodes = pts.map((p, i) => {
+    const x = xAt(i).toFixed(1);
+    const active = activeSeason != null && p.s.n === activeSeason;
+    if (p.sc < 0) {
+      return `<g class="dc-pt empty${active ? ' on' : ''}" data-s-pick="${p.s.n}" role="button" tabindex="0">
+        <title>Сезон ${p.s.n} — не оценён</title>
+        <rect x="${+x - 16}" y="4" width="32" height="${H - 6}" fill="transparent"/>
+        <circle cx="${x}" cy="${botY - 4}" r="3.5" class="dc-dot"/>
+        <text x="${x}" y="${H - 6}" class="dc-xlbl">S${p.s.n}</text>
+      </g>`;
+    }
+    const y = yAt(p.sc).toFixed(1);
+    const t = TIERS[tierIdx(p.sc)];
+    return `<g class="dc-pt${active ? ' on' : ''}" data-s-pick="${p.s.n}" style="--pt:${t.c1}" role="button" tabindex="0">
+      <title>Сезон ${p.s.n}: ${fmt(p.sc)} (${t.name})</title>
+      <rect x="${+x - 16}" y="4" width="32" height="${H - 6}" fill="transparent"/>
+      <circle cx="${x}" cy="${y}" r="${active ? 6.5 : 5}" class="dc-dot"/>
+      <text x="${x}" y="${Math.max(12, +y - 9)}" class="dc-val">${fmt(p.sc)}</text>
+      <text x="${x}" y="${H - 6}" class="dc-xlbl">S${p.s.n}</text>
+    </g>`;
+  }).join('');
+
+  el.innerHTML = `<div class="ds-chart-top">
+      <span class="ds-chart-ttl">Динамика по сезонам</span>
+      <div class="ds-chart-meta">
+        <span>Ср.: <b>${fmt(avg)}</b></span>
+        <span class="dc-best">Пик: <b>S${best.s.n} · ${fmt(best.sc)}</b></span>
+        ${worst.s.n !== best.s.n ? `<span>Мин: <b>S${worst.s.n} · ${fmt(worst.sc)}</b></span>` : ''}
+      </div>
+    </div>
+    <div class="ds-chart-scroll">
+      <svg class="ds-svg" viewBox="0 0 ${W} ${H}" style="width:${W > 420 ? W + 'px' : '100%'}">
+        <defs><linearGradient id="${uid}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.32"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02"/>
+        </linearGradient></defs>
+        ${gridY}${bridges}${paths}${nodes}
+      </svg>
+    </div>`;
 }
 
 function openDetail(m, from) {
@@ -1726,10 +1955,13 @@ function openDetail(m, from) {
     refreshScore(m, initial);
   };
 
-  $$('[data-s-pick]', detail).forEach(b => b.onclick = () => {
+  const dsBox = $('.d-seasons', detail);
+  if (dsBox) dsBox.addEventListener('click', e => {
+    const b = e.target.closest('[data-s-pick]');
+    if (!b) return;
     const v = b.dataset.sPick === 'all' ? null : +b.dataset.sPick;
     selectTarget(v);
-    if (v != null) {
+    if (v != null && b.classList.contains('s-card')) {
       const rateEl = $('.rate', detail);
       const rect = rateEl.getBoundingClientRect();
       if (rect.top > innerHeight * 0.72 || rect.bottom < 0) {
