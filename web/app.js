@@ -384,7 +384,7 @@ function effectiveScores(r) {
   return out;
 }
 
-const saveRatings = debounce(async () => {
+async function persistRatings() {
   for (const [k, r] of Object.entries(S.ratings)) {
     if (r.seasonRatings) {
       for (const [sk, sv] of Object.entries(r.seasonRatings)) {
@@ -398,7 +398,8 @@ const saveRatings = debounce(async () => {
   if (!host) { keep('kc_ratings', S.ratings); return; }
   const res = await call('save', { file: 'ratings', data: JSON.stringify(S.ratings, null, 1) });
   if (!res.ok) toast('⚠ Не удалось сохранить: ' + (res.error || ''));
-}, 200);
+}
+const saveRatings = debounce(persistRatings, 200);
 
 // ratedAt — момент, когда у фильма впервые появилась оценка (для «Марафонца»)
 function touch(r) {
@@ -419,13 +420,14 @@ function saveCustom() {
 const curColl = () => (S.coll && S.colls.find(c => c.id === S.coll)) || null;
 const collsOf = m => S.colls.filter(c => c.ids.includes(m.id));
 // копия в localStorage есть всегда: если файл не записался (старый Kinora.exe), коллекции не пропадут
-const saveColls = debounce(async () => {
+async function persistColls() {
   keep('kc_colls', S.colls);
   if (window.KinoraSync) KinoraSync.dirty();
   if (!host) return;
   const res = await call('save', { file: 'collections', data: JSON.stringify(S.colls, null, 1) });
   if (!res.ok) toast('⚠ Не удалось сохранить коллекции: ' + (res.error || ''));
-}, 200);
+}
+const saveColls = debounce(persistColls, 200);
 function collsChanged() { saveColls(); checkAch(); }
 function newColl(name, desc = '', ids = []) {
   const c = { id: 'c_' + Date.now(), name, desc, ids, created: new Date().toISOString() };
@@ -3292,8 +3294,10 @@ function restoreSnapshot(i) {
   S.ratings = {};
   Object.entries(s.ratings || {}).forEach(([k, r]) => { const c = cleanRating(r); if (c) S.ratings[String(k)] = c; });
   const ids = new Set(S.movies.filter(m => !m.custom).map(m => m.id));
-  S.movies = S.movies.filter(m => !m.custom).concat((s.custom || []).map(fixOwnMovie).filter(m => m && !ids.has(m.id)).map(m => ({ ...m, title: m.title || m.id, custom: true })));
+  S.movies = S.movies.filter(m => !m.custom).concat((s.custom || []).map(fixOwnMovie).filter(m => m && !ids.has(m.id))
+    .map(m => ({ ...m, title: m.title || m.orig || m.id, genres: m.genres || [], actors: m.actors || [], custom: true })));
   S.colls = (s.collections || []).filter(c => c && c.id && Array.isArray(c.ids));
+  reconcileCustom(false);
   saveRatings(); saveCustom(); saveColls();
   S.movies.forEach(m => { const c = cards.get(m.id); if (c) badges(c, m); });
   tasteCache = null; recsDirty = true;
@@ -3343,7 +3347,7 @@ async function importBackupData(d) {
   if (!confirm(`Загрузить записей: ${entries.length}?\nОценки к тем же фильмам на этом устройстве заменятся, остальные останутся.`)) return null;
   const ids = new Set(S.movies.map(m => m.id));
   (full && Array.isArray(d.custom) ? d.custom : []).map(cleanMovie).forEach(m => {
-    if (m && !ids.has(m.id)) S.movies.push({ ...m, title: m.title || m.id, custom: true });
+    if (m && !ids.has(m.id)) S.movies.push({ ...m, title: m.title || m.orig || m.id, genres: m.genres || [], actors: m.actors || [], custom: true });
   });
   entries.forEach(([k, r]) => S.ratings[k] = r);
   // коллекции из копии: с тем же id заменяются, новые добавляются
@@ -3353,11 +3357,114 @@ async function importBackupData(d) {
     const i = S.colls.findIndex(x => x.id === v.id);
     if (i >= 0) S.colls[i] = v; else S.colls.push(v);
   });
+  reconcileCustom(false);
   saveRatings(); saveCustom(); saveColls();
   achSeen = achDone(); keep('kc_ach', achSeen);
   kinoraRefresh();
   toast(`✅ Загружено записей: ${entries.length}`);
   return entries.length;
+}
+function cloneRating(r) {
+  return {
+    ...r,
+    scores: { ...(r.scores || {}) },
+    ...(r.views ? { views: [...r.views] } : {}),
+    ...(r.seasonRatings ? { seasonRatings: JSON.parse(JSON.stringify(r.seasonRatings)) } : {}),
+  };
+}
+function mergeRatingEntry(dst, src) {
+  if (!src) return dst;
+  if (!dst) return { ...cloneRating(src), updated: new Date().toISOString() };
+  const dScore = overall(dst) >= 0, sScore = overall(src) >= 0;
+  const useSrc = !dScore ? sScore : (sScore && String(src.updated || '') > String(dst.updated || ''));
+  const out = cloneRating(useSrc ? src : dst), sec = useSrc ? dst : src;
+  out.favorite = !!(dst.favorite || src.favorite);
+  out.watch = !!(dst.watch || src.watch);
+  if (dst.done || src.done) out.done = true;
+  const ms = Math.max(dst.seasons || 0, src.seasons || 0);
+  if (ms) {
+    out.seasons = ms;
+    const me = (dst.seasons || 0) === (src.seasons || 0)
+      ? Math.max(dst.ep || 0, src.ep || 0)
+      : ((src.seasons || 0) > (dst.seasons || 0) ? src.ep : dst.ep);
+    if (me) out.ep = me;
+  }
+  const views = [...new Set([...(dst.views || []), ...(src.views || [])])].sort();
+  if (views.length) out.views = views;
+  const cd = (dst.comment || '').trim(), cs = (src.comment || '').trim();
+  out.comment = cd && cs && cd !== cs ? `${cd}\n${cs}` : (cd || cs);
+  if (sec.seasonRatings) {
+    out.seasonRatings = out.seasonRatings || {};
+    for (const [k, sv] of Object.entries(sec.seasonRatings)) {
+      if (!out.seasonRatings[k]) out.seasonRatings[k] = JSON.parse(JSON.stringify(sv));
+    }
+  }
+  const dates = [dst.ratedAt, src.ratedAt].filter(Boolean).sort();
+  if (dates.length && overall(out) >= 0) out.ratedAt = dates[0];
+  out.updated = new Date().toISOString();
+  return out;
+}
+// если пользователь добавил будущий фильм вручную раньше, а потом тот появился в общем каталоге —
+// объединяем карточки без потери оценки, заметок, статуса просмотра и коллекций
+function reconcileCustom(flush = false) {
+  const base = S.movies.filter(m => !m.custom), custom = S.movies.filter(m => m.custom);
+  if (!base.length || !custom.length) return false;
+  const byId = new Map(), byImdb = new Map(), byKp = new Map(), byTitle = new Map(), byOrig = new Map();
+  const push = (map, k, v) => { if (!k) return; const a = map.get(k); if (a) a.push(v); else map.set(k, [v]); };
+  for (const m of base) {
+    byId.set(m.id, m);
+    if (m.imdbId) { const k = String(m.imdbId).trim(); if (k && !byImdb.has(k)) byImdb.set(k, m); }
+    if (m.kp) { const k = String(m.kp).trim(); if (k && !byKp.has(k)) byKp.set(k, m); }
+    push(byTitle, norm(m.title), m);
+    push(byOrig, norm(m.orig), m);
+  }
+  const matchBase = cm => {
+    if (byId.has(cm.id)) return byId.get(cm.id);
+    const im = cm.imdbId ? String(cm.imdbId).trim() : '', kp = cm.kp ? String(cm.kp).trim() : '';
+    if (im && byImdb.has(im)) return byImdb.get(im);
+    if (kp && byKp.has(kp)) {
+      const b = byKp.get(kp);
+      if (!cm.year || !b.year || Math.abs(cm.year - b.year) <= 2) return b;
+    }
+    const cs = isSeries(cm), cy = Number(cm.year) || 0;
+    const cands = [...(byTitle.get(norm(cm.title)) || []), ...(byOrig.get(norm(cm.orig)) || [])];
+    return cands.find(b => {
+      if (isSeries(b) !== cs) return false;
+      const by = Number(b.year) || 0;
+      if (!cy || !by || Math.abs(cy - by) > 1) return false;
+      if (im && b.imdbId && im !== String(b.imdbId).trim()) return false;
+      if (kp && b.kp && kp !== String(b.kp).trim()) return false;
+      return true;
+    }) || null;
+  };
+  let chCustom = false, chRatings = false, chColls = false;
+  const keepCustom = [];
+  for (const cm of custom) {
+    const bm = matchBase(cm);
+    if (!bm) { keepCustom.push(cm); continue; }
+    chCustom = true;
+    if (S.ratings[cm.id]) {
+      S.ratings[bm.id] = mergeRatingEntry(S.ratings[bm.id], S.ratings[cm.id]);
+      delete S.ratings[cm.id];
+      chRatings = true;
+    }
+    for (const c of S.colls) {
+      if (!c.ids.includes(cm.id)) continue;
+      c.ids = [...new Set(c.ids.map(x => x === cm.id ? bm.id : x))];
+      chColls = true;
+    }
+    cards.get(cm.id)?.remove(); cards.delete(cm.id);
+    if (!host && localPosters[cm.id]) { delete localPosters[cm.id]; posterDB.del(cm.id).catch(() => {}); }
+    if (S.cur === cm) S.cur = bm;
+  }
+  if (!chCustom) return false;
+  S.movies = [...base, ...keepCustom];
+  if (flush) {
+    saveCustom();
+    if (chRatings) persistRatings();
+    if (chColls) persistColls();
+  }
+  return true;
 }
 // оценки, свои фильмы или коллекции поменялись целиком (загрузка копии, синхронизация) — перерисовать всё
 function kinoraRefresh() {
@@ -6115,6 +6222,7 @@ async function init() {
   S.movies = [...base, ...custom].filter(m => m && m.id).map(m => ({
     ...m, title: m.title || m.orig || m.id, genres: m.genres || [], actors: m.actors || [],
   }));
+  reconcileCustom(true);
   S.sort = load('kc_sort', 'title');
   if (!SORTS.some(s => s[0] === S.sort) || S.sort === 'mood') S.sort = 'title';
 

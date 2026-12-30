@@ -37,6 +37,7 @@
   };
 
   async function sync(quiet = true) {
+    if (timer) { clearTimeout(timer); timer = null; }
     const a = auth(), acc = account();
     if (!a || !acc || typeof S === 'undefined' || !S.movies) return;
     if (busy) { again = true; return; }
@@ -73,7 +74,7 @@
       const diff = JSON.stringify(mapFp(newR)) !== JSON.stringify(sent.r)
         || JSON.stringify(mapFp(byId(newMy))) !== JSON.stringify(sent.my)
         || JSON.stringify(mapFp(byId(newCol))) !== JSON.stringify(sent.col);
-      if (diff) apply(newR, newMy, newCol);
+      if (diff && apply(newR, newMy, newCol)) again = true;
       ls.set('kc_sync_base', { uid: String(acc.uid), r: mapFp(res.ratings || {}), my: mapFp(byId(res.custom || [])), col: mapFp(byId(res.colls || [])) });
       lastAt = Date.now(); ls.set('kc_sync_at', lastAt);
       setState('ok');
@@ -91,15 +92,20 @@
 
   function apply(newR, newMy, newCol) {
     applying = true;
+    let reconciled = false;
     try {
       S.ratings = newR;
       const baseIds = new Set(S.movies.filter(m => !m.custom).map(m => m.id));
       S.movies = S.movies.filter(m => !m.custom).concat(newMy.filter(m => !baseIds.has(m.id))
         .map(m => ({ ...m, title: m.title || m.orig || m.id, genres: m.genres || [], actors: m.actors || [], custom: true })));
       S.colls = newCol;
-      saveRatings(); saveCustom(); saveColls();
+      reconciled = !!(typeof reconcileCustom === 'function' && reconcileCustom(false));
+      if (typeof persistRatings === 'function') persistRatings(); else saveRatings();
+      saveCustom();
+      if (typeof persistColls === 'function') persistColls(); else saveColls();
       if (typeof kinoraRefresh === 'function') kinoraRefresh();
     } finally { setTimeout(() => applying = false, 400); }   // saveRatings отложен на 200 мс
+    return reconciled;
   }
 
   function schedule(ms = 4000) {
