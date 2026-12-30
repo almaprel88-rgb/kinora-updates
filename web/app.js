@@ -125,7 +125,7 @@ function keep(k, v) {
 }
 
 /* ---------- проверка данных из файлов: чужая или испорченная копия не должна ломать приложение ---------- */
-const MOVIE_STR = ['id', 'title', 'orig', 'director', 'desc', 'about', 'kp', 'imdbId', 'wiki', 'ivi', 'ruwiki', 'okko'];
+const MOVIE_STR = ['id', 'title', 'orig', 'director', 'desc', 'about', 'kp', 'imdbId', 'wiki', 'ivi', 'ruwiki', 'okko', 'tr'];
 const MOVIE_NUM = ['year', 'imdb', 'imdbVotes', 'min', 'frame'];
 const MOVIE_ARR = ['genres', 'actors', 'country', 'mood'];
 function cleanSeasons(arr) {
@@ -1299,6 +1299,31 @@ grid.addEventListener('click', e => {
 
 /* ================= карточка фильма ================= */
 const detail = $('#detail');
+const trailerM = $('#trailerM');
+const validTrId = s => typeof s === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(s);
+function closeTrailer() {
+  if (!trailerM) return;
+  trailerM.classList.remove('open');
+  trailerM.innerHTML = '';
+}
+function openTrailer(m) {
+  if (!m || !trailerM || !validTrId(m.tr)) return;
+  const tid = encodeURIComponent(m.tr);
+  trailerM.innerHTML = `<div class="backdrop"></div>
+    <div class="sheet tr-box">
+      <button class="x" title="Закрыть (Esc)">✕</button>
+      <div class="tr-head">
+        <div class="tr-ttl"><b>${esc(m.title)}</b>${m.year ? `<span>${m.year}</span>` : ''}</div>
+        <a class="btn sm ghost tr-ext" href="https://rutube.ru/video/${tid}/" target="_blank" rel="noopener noreferrer">Открыть на Rutube ↗</a>
+      </div>
+      <div class="tr-stage">
+        <iframe src="https://rutube.ru/play/embed/${tid}" title="Трейлер: ${esc(m.title)}" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>
+      </div>
+    </div>`;
+  $('.x', trailerM).onclick = closeTrailer;
+  $('.backdrop', trailerM).onclick = closeTrailer;
+  trailerM.classList.add('open');
+}
 
 function critRow(name, key) {
   const pips = Array.from({ length: 10 }, (_, i) => `<div class="pip" data-v="${i + 1}" style="--k:${i}"><b>${i + 1}</b></div>`).join('');
@@ -1333,17 +1358,19 @@ function watchLinks(m) {
   return links.map(([n, u]) => `<a class="wlink" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${n}${out}</a>`).join('');
 }
 
-// трейлер: страница видео на Кинопоиске, запасные варианты — поиск на Rutube и VK Видео
+// трейлер: встроенный плеер Rutube (если собран id) + внешние ссылки на Кинопоиск, Rutube и VK Видео
 function trailerLinks(m) {
   const q = encodeURIComponent(`${m.title} ${m.year || ''} трейлер`);
   const play = '<svg class="tr-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>';
   const out = '<svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M17 14v5H5V7h5"/></svg>';
-  return [
+  const hasTr = validTrId(m.tr);
+  const ext = [
     m.kp && ['Кинопоиск', 'https://www.kinopoisk.ru/film/' + encodeURIComponent(m.kp) + '/video/'],
-    ['Rutube', 'https://rutube.ru/search/?query=' + q],
+    ['Rutube', hasTr ? `https://rutube.ru/video/${encodeURIComponent(m.tr)}/` : 'https://rutube.ru/search/?query=' + q],
     ['VK Видео', 'https://vkvideo.ru/?q=' + q],
   ].filter(Boolean).map(([n, u], i) =>
-    `<a class="wlink${i ? '' : ' tr-main'}" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${i ? '' : play}${n}${out}</a>`).join('');
+    `<a class="wlink${!hasTr && !i ? ' tr-main' : ''}" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${!hasTr && !i ? play : ''}${n}${out}</a>`).join('');
+  return (hasTr ? `<button type="button" class="wlink tr-main tr-in" data-tr-play="${esc(m.tr)}">${play}Смотреть трейлер</button>` : '') + ext;
 }
 
 /* ---------- похожие фильмы: считаются на месте, без интернета ---------- */
@@ -1979,6 +2006,8 @@ function openDetail(m, from) {
   if (prev) prev.onclick = () => step(-1);
   if (next) next.onclick = () => step(1);
   $$('[data-act]', detail).forEach(b => b.onclick = () => action(m, b.dataset.act, b));
+  const trBtn = $('[data-tr-play]', detail);
+  if (trBtn) trBtn.onclick = () => openTrailer(m);
   $$('[data-person]', detail).forEach(b => b.onclick = () => showPerson(b.dataset.person));
   $$('[data-mood]', detail).forEach(b => b.onclick = () => { closeDetail(); setMood(b.dataset.mood, true); });
   $$('[data-sim]', detail).forEach(b => b.onclick = () => openDetail(S.movies.find(o => o.id === b.dataset.sim)));
@@ -1999,6 +2028,7 @@ function openDetail(m, from) {
 function initials(name) { return name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase(); }
 
 function closeDetail() {
+  closeTrailer();
   if (flushDetailNote) { flushDetailNote(); flushDetailNote = null; }
   const sheet = $('.sheet', detail), card = S.cur && cards.get(S.cur.id);
   const t = sheet && card && card.isConnected && flyFrom(sheet, $('.poster', card));
@@ -5992,6 +6022,7 @@ window.addEventListener('scroll', placeTour, { passive: true });
 // каждое открытое окно — шаг в истории браузера: «Назад» на Android закрывает окно, а не всё приложение
 function setupBackButton() {
   const closers = new Map([
+    [trailerM, () => closeTrailer()],
     [detail, () => closeDetail()], [roul, () => closeRoulette()], [gamesM, () => closeGames()],
     [editor, () => editor.classList.remove('open')], [shareM, () => shareM.classList.remove('open')],
     [tourEl, () => endTour()], [$('#settings'), () => closeSettings()],
@@ -6239,14 +6270,15 @@ async function init() {
       e.preventDefault(); q.focus(); q.select(); return;
     }
     if (e.key === 'Escape') {
-      if (shareM.classList.contains('open')) shareM.classList.remove('open');
+      if (trailerM && trailerM.classList.contains('open')) closeTrailer();
+      else if (shareM.classList.contains('open')) shareM.classList.remove('open');
       else if (editor.classList.contains('open')) editor.classList.remove('open');
       else if (roul.classList.contains('open')) closeRoulette();
       else if (detail.classList.contains('open')) closeDetail();
       else if (typing) document.activeElement.blur();
       return;
     }
-    if (detail.classList.contains('open') && !editor.classList.contains('open') && !shareM.classList.contains('open') && !typing) {
+    if (detail.classList.contains('open') && !(trailerM && trailerM.classList.contains('open')) && !editor.classList.contains('open') && !shareM.classList.contains('open') && !typing) {
       if (e.key === 'ArrowLeft') step(-1);
       if (e.key === 'ArrowRight') step(1);
     }
