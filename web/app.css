@@ -2531,3 +2531,67 @@ body.cols3 .dens-btn .d3 { display: block; }
   :root.games-open #tabs { pointer-events: auto; }
   :root.games-open .games { padding-bottom: calc(100px + var(--sab)); }
 }
+
+/* ===== сезоны сериалов и оценка по сезонам ===== */
+.st-max { font-style: normal; font-size: 12px; font-weight: 600; color: var(--dim); margin-left: 1px; }
+.d-seasons { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+.ds-h { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 12px; }
+.ds-ht { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.ds-ht h3 { margin: 0; font: 700 22px var(--display); letter-spacing: -.02em; }
+.ds-stat { color: var(--accent2); font-size: 13px; font-weight: 600; }
+.ds-all {
+  display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px;
+  font-size: 13px; font-weight: 650; color: var(--muted); background: var(--card2); border: 1px solid var(--line2);
+  transition: color .2s, border-color .2s, background .2s, box-shadow .25s;
+}
+.ds-all:hover { color: var(--text); border-color: var(--line3); }
+.ds-all.on { color: var(--text); background: var(--accent-soft); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ds-all-sc { display: none; padding: 2px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 800; color: #0b0b12; background: var(--t1, var(--accent)); font-variant-numeric: tabular-nums; }
+.ds-all-sc.on { display: inline-block; }
+
+.ds-row { padding-top: 8px; }
+.s-card {
+  flex: none; width: 128px; padding: 7px; border-radius: 14px; text-align: left; scroll-snap-align: start;
+  background: var(--card); border: 1px solid var(--line);
+  transition: transform .3s var(--ease), border-color .25s, box-shadow .3s, background .25s;
+}
+.s-p { position: relative; }
+.s-p .poster { border-radius: 10px; box-shadow: 0 10px 22px -14px rgba(0, 0, 0, .9); }
+.s-p .poster .ph { font-size: 13px; padding: 10px; }
+.s-p .score { top: 6px; right: 6px; min-width: 34px; height: 22px; padding: 0 7px; font-size: 11.5px; }
+.sp-tag {
+  position: absolute; z-index: 3; left: 6px; bottom: 6px; padding: 2px 7px; border-radius: 999px;
+  font: 800 10.5px var(--sans); letter-spacing: .04em; color: #fff;
+  background: rgba(9, 9, 15, .78); border: 1px solid rgba(255, 255, 255, .14);
+}
+.s-card:hover { transform: translateY(-3px); border-color: var(--line3); background: var(--card2); }
+.s-card:active { transform: scale(.97); }
+.s-card.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--card));
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 16px 32px -18px rgba(0, 0, 0, .85);
+}
+.s-card b { display: block; margin-top: 8px; font: 700 13.5px/1.2 var(--display); color: var(--text); }
+.s-card.on b { color: var(--accent2); }
+.s-card .s-name { display: block; margin-top: 2px; font-size: 11.5px; line-height: 1.25; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-card small { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+
+.rate-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.rate-head h3 { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rate-smeta { padding: 3px 10px; border-radius: 999px; font: 650 12px var(--sans); color: var(--accent2); background: var(--accent-soft); }
+.d-seasons + .rate { margin-top: 20px; }
+
+:root[data-theme="light"] .ds-stat, :root[data-theme="light"] .s-card.on b, :root[data-theme="light"] .rate-smeta { color: var(--accent); }
+:root[data-theme="light"] .ds-all { background: #fff; border-color: rgba(24, 28, 70, .08); box-shadow: var(--lift); }
+:root[data-theme="light"] .ds-all.on { background: color-mix(in srgb, var(--accent) 10%, #fff); border-color: var(--accent); }
+:root[data-theme="light"] .s-card { background: #fff; border-color: rgba(24, 28, 70, .07); box-shadow: var(--lift); }
+:root[data-theme="light"] .s-card.on { background: color-mix(in srgb, var(--accent) 8%, #fff); border-color: var(--accent); }
+:root[data-theme="light"] .s-p .poster { box-shadow: 0 10px 20px -14px rgba(24, 28, 70, .45); }
+
+@media (max-width: 640px) {
+  .d-seasons { margin: 22px calc(-1 * var(--pad)) 0; padding: 18px 0 0; }
+  .ds-h { padding: 0 var(--pad); }
+  .ds-ht h3 { font-size: 20px; }
+  .ds-row { margin: 0; padding: 6px var(--pad) 12px; gap: 10px; scroll-padding-left: var(--pad); }
+  .s-card { width: 112px; padding: 6px; border-radius: 12px; }
+}

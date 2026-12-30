@@ -128,6 +128,22 @@ function keep(k, v) {
 const MOVIE_STR = ['id', 'title', 'orig', 'director', 'desc', 'about', 'kp', 'imdbId', 'wiki', 'ivi', 'ruwiki', 'okko'];
 const MOVIE_NUM = ['year', 'imdb', 'imdbVotes', 'min', 'frame'];
 const MOVIE_ARR = ['genres', 'actors', 'country', 'mood'];
+function cleanSeasons(arr) {
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  for (const s of arr) {
+    if (!s || typeof s !== 'object') continue;
+    const n = Number(s.n), ep = Number(s.ep);
+    if (!Number.isFinite(n) || n < 1 || n > 999 || !Number.isFinite(ep) || ep < 1) continue;
+    const item = { n: Math.floor(n), ep: Math.floor(ep) };
+    if (s.year && Number.isFinite(Number(s.year))) item.year = Math.floor(Number(s.year));
+    if (typeof s.name === 'string' && s.name.trim()) item.name = s.name.trim().slice(0, 120);
+    if (s.img) item.img = 1;
+    if (typeof s.url === 'string' && /^https:\/\//.test(s.url)) item.url = s.url.slice(0, 400);
+    out.push(item);
+  }
+  return out.sort((a, b) => a.n - b.n);
+}
 function cleanMovie(m) {
   if (!m || typeof m !== 'object' || Array.isArray(m) || m.id == null || !String(m.id).trim()) return null;
   const o = {};
@@ -137,6 +153,8 @@ function cleanMovie(m) {
   MOVIE_STR.forEach(k => { if (m[k] != null && typeof m[k] !== 'object') o[k] = String(m[k]).slice(0, 5000); });
   MOVIE_NUM.forEach(k => { const v = Number(m[k]); if (m[k] != null && m[k] !== '' && Number.isFinite(v)) o[k] = v; });
   MOVIE_ARR.forEach(k => { o[k] = Array.isArray(m[k]) ? m[k].filter(x => typeof x === 'string' || typeof x === 'number').map(String) : []; });
+  const ss = cleanSeasons(m.seasons);
+  if (ss.length) o.seasons = ss;
   return o;
 }
 // свои фильмы с этого же устройства (загрузка, автокопия): ничего не выбрасываем — иначе пропало бы при
@@ -146,6 +164,10 @@ function fixOwnMovie(m) {
   const o = { ...m };
   MOVIE_NUM.forEach(k => { if (k in o) { const v = Number(o[k]); if (Number.isFinite(v)) o[k] = v; else delete o[k]; } });
   MOVIE_ARR.forEach(k => { if (!Array.isArray(o[k])) o[k] = o[k] == null ? [] : [String(o[k])]; });
+  if ('seasons' in o) {
+    const ss = cleanSeasons(o.seasons);
+    if (ss.length) o.seasons = ss; else delete o.seasons;
+  }
   return o;
 }
 function cleanRating(r) {
@@ -161,6 +183,19 @@ function cleanRating(r) {
   ['favorite', 'watch', 'done'].forEach(k => { if (k in o) o[k] = !!r[k]; });
   if (Array.isArray(r.views)) o.views = r.views.filter(v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v));
   if ('seasons' in o) { const s = num(r.seasons, 0, 1000); if (s) o.seasons = Math.floor(s); else delete o.seasons; }
+  if (r.seasonRatings && typeof r.seasonRatings === 'object' && !Array.isArray(r.seasonRatings)) {
+    const sr = {};
+    for (const [sk, sv] of Object.entries(r.seasonRatings)) {
+      const sn = num(sk, 1, 999);
+      if (sn == null || !sv || typeof sv !== 'object' || Array.isArray(sv)) continue;
+      const item = { scores: {}, manual: 0, comment: '' };
+      if (sv.scores && typeof sv.scores === 'object') for (const [ck, cv] of Object.entries(sv.scores)) { const n = num(cv, 0, 10); if (n != null) item.scores[String(ck)] = n; }
+      item.manual = num(sv.manual, 0, 10) || 0;
+      item.comment = typeof sv.comment === 'string' ? sv.comment.slice(0, 20000) : '';
+      if (seasonOverall(item) >= 0 || item.comment.trim()) sr[String(Math.floor(sn))] = item;
+    }
+    if (Object.keys(sr).length) o.seasonRatings = sr;
+  }
   ['updated', 'ratedAt'].forEach(k => { if (k in o && (typeof o[k] !== 'string' || isNaN(Date.parse(o[k])))) delete o[k]; });
   return o;
 }
@@ -319,12 +354,45 @@ function autoAvg(r) {
   const v = Object.values(r.scores || {}).filter(x => x > 0);
   return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10 : -1;
 }
-function overall(r) { return !r ? -1 : (r.manual > 0 ? r.manual : autoAvg(r)); }
+function ratingOwnScore(r) { return !r ? -1 : (r.manual > 0 ? r.manual : autoAvg(r)); }
+function seasonOverall(sr) { return ratingOwnScore(sr); }
+function seasonAvg(r) {
+  if (!r || !r.seasonRatings) return -1;
+  const v = Object.values(r.seasonRatings).map(seasonOverall).filter(x => x >= 0);
+  return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10 : -1;
+}
+// если оценка уже выставлена на весь сериал (manual или критерии всего сериала) — сохраняем её без изменений;
+// иначе при наличии оценок по отдельным сезонам вычисляем общую оценку как среднее по сезонам
+function overall(r) {
+  if (!r) return -1;
+  const own = ratingOwnScore(r);
+  return own >= 0 ? own : seasonAvg(r);
+}
 const ov = m => overall(R(m.id));
-const isEmpty = r => overall(r) < 0 && !(r.comment || '').trim() && !r.favorite && !r.watch && !(r.views || []).length && !r.seasons && !r.done;
+const hasSeasonData = r => !!(r && r.seasonRatings && Object.values(r.seasonRatings).some(sr => seasonOverall(sr) >= 0 || (sr.comment || '').trim()));
+const isEmpty = r => overall(r) < 0 && !(r.comment || '').trim() && !r.favorite && !r.watch && !(r.views || []).length && !r.seasons && !r.done && !hasSeasonData(r);
+function effectiveScores(r) {
+  if (!r) return {};
+  if (Object.values(r.scores || {}).some(v => v > 0)) return r.scores;
+  if (!r.seasonRatings) return {};
+  const out = {};
+  for (const k of CRIT) {
+    const vals = Object.values(r.seasonRatings).map(sr => (sr.scores || {})[k]).filter(v => v > 0);
+    if (vals.length) out[k] = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length * 10) / 10;
+  }
+  return out;
+}
 
 const saveRatings = debounce(async () => {
-  for (const [k, r] of Object.entries(S.ratings)) if (isEmpty(r)) delete S.ratings[k];
+  for (const [k, r] of Object.entries(S.ratings)) {
+    if (r.seasonRatings) {
+      for (const [sk, sv] of Object.entries(r.seasonRatings)) {
+        if (seasonOverall(sv) < 0 && !(sv.comment || '').trim()) delete r.seasonRatings[sk];
+      }
+      if (!Object.keys(r.seasonRatings).length) delete r.seasonRatings;
+    }
+    if (isEmpty(r)) delete S.ratings[k];
+  }
   if (window.KinoraSync) KinoraSync.dirty();
   if (!host) { keep('kc_ratings', S.ratings); return; }
   const res = await call('save', { file: 'ratings', data: JSON.stringify(S.ratings, null, 1) });
@@ -395,7 +463,7 @@ function rgbToHsl(r, g, b) {
 function extractColor(img) {
   if (touchUI) return;
   const id = img.dataset.id;
-  if (!id) return;
+  if (!id || id.includes('__s')) return;
   if (!colors[id]) {
     try {
       const c = document.createElement('canvas');
@@ -433,11 +501,20 @@ document.addEventListener('error', e => {
   if (img.tagName !== 'IMG' || !img.closest('.poster')) return;
   const id = img.dataset.id;
   // своего файла нет — пробуем сервер обновлений (один раз)
-  if (id && remoteBase && !img.dataset.remote && !localPosters[id]) {
+  if (id && remoteBase && !img.dataset.remote && !localPosters[id] && !id.startsWith('my_')) {
     img.dataset.remote = '1';
     remoteIds.add(id); keepRemote();
     img.crossOrigin = 'anonymous';
     img.src = remoteUrl(id);
+    return;
+  }
+  // запасной постер (например, основной постер сериала, если у сезона нет отдельного)
+  if (img.dataset.fallbackSrc && !img.dataset.fbUsed) {
+    img.dataset.fbUsed = '1';
+    delete img.dataset.id;
+    delete img.dataset.remote;
+    img.removeAttribute('crossorigin');
+    img.src = img.dataset.fallbackSrc;
     return;
   }
   // и на сервере нет — забываем, чтобы постер, поставленный позже, снова брался с устройства
@@ -1334,13 +1411,73 @@ function rowNav(row) {
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayFmt = k => new Date(k + 'T00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
 
+function seriesMeta(m) {
+  const ss = isSeries(m) && Array.isArray(m.seasons) ? m.seasons : null;
+  if (!ss || !ss.length) return null;
+  return { count: ss.length, maxEp: ss.reduce((a, s) => a + (s.ep || 0), 0), list: ss };
+}
+function detailSubHTML(m) {
+  const sm = seriesMeta(m);
+  const parts = [
+    m.orig && m.orig !== m.title ? esc(m.orig) : '',
+    m.year || '',
+    sm ? `${sm.count} ${plural(sm.count, 'сезон', 'сезона', 'сезонов')}` : '',
+    sm && sm.maxEp ? `макс. ${sm.maxEp} ${plural(sm.maxEp, 'серия', 'серии', 'серий')}` : '',
+    m.min ? runTxt(m) : '',
+  ].filter(Boolean).join(' · ');
+  return parts + imdbTag(m);
+}
+function seasonPosterHTML(m, s) {
+  if (m.custom && s.url) {
+    return `<div class="poster" style="--h:${hue(m.title + s.n)}">
+      <img src="${esc(s.url)}" data-fallback-src="${esc(purl(m))}" loading="lazy" decoding="async" alt="">
+      <div class="ph">Сезон ${s.n}</div>
+    </div>`;
+  }
+  if (s.img) {
+    const pid = `${m.id}__s${s.n}`;
+    const remote = !!(remoteBase && remoteIds.has(pid));
+    const src = remote ? remoteUrl(pid) : '../posters/' + encodeURIComponent(pid) + '.jpg';
+    return `<div class="poster" style="--h:${hue(m.title + s.n)}">
+      <img data-id="${esc(pid)}" src="${src}"${remote ? ' crossorigin="anonymous" data-remote="1"' : ''} data-fallback-src="${esc(purl(m))}" loading="lazy" decoding="async" alt="">
+      <div class="ph">Сезон ${s.n}</div>
+    </div>`;
+  }
+  return `<div class="poster" style="--h:${hue(m.title + s.n)}">
+    <img data-id="${esc(m.id)}" src="${purl(m)}"${isRemote(m) ? ' crossorigin="anonymous" data-remote="1"' : ''} loading="lazy" decoding="async" alt="">
+    <div class="ph">Сезон ${s.n}</div>
+    <span class="sp-tag">S${s.n}</span>
+  </div>`;
+}
+function seasonsSectionHTML(m) {
+  const sm = seriesMeta(m);
+  if (!sm) return '';
+  return `<div class="d-seasons">
+    <div class="ds-h">
+      <div class="ds-ht">
+        <h3>Сезоны</h3>
+        <span class="ds-stat">${sm.count} ${plural(sm.count, 'сезон', 'сезона', 'сезонов')} · максимум ${sm.maxEp} ${plural(sm.maxEp, 'серия', 'серии', 'серий')}</span>
+      </div>
+      <button type="button" class="ds-all on" data-s-pick="all">Весь сериал<b class="ds-all-sc"></b></button>
+    </div>
+    <div class="sim-box"><div class="sim-row ds-row">
+      ${sm.list.map(s => `<button type="button" class="s-card" data-s-pick="${s.n}">
+        <div class="s-p">${seasonPosterHTML(m, s)}<span class="s-sc-slot"></span></div>
+        <b>Сезон ${s.n}</b>
+        ${s.name ? `<span class="s-name" title="${esc(s.name)}">${esc(s.name)}</span>` : ''}
+        <small>${s.ep} ${plural(s.ep, 'серия', 'серии', 'серий')}${s.year ? ' · ' + s.year : ''}</small>
+      </button>`).join('')}
+    </div></div>
+  </div>`;
+}
+
 function paintWatchLog(m) {
   const box = $('.wlog', detail);
   if (!box) return;
-  const r = R(m.id) || {}, views = [...(r.views || [])].sort(), ss = r.seasons || 0;
+  const r = R(m.id) || {}, views = [...(r.views || [])].sort(), ss = r.seasons || 0, sm = seriesMeta(m);
   box.innerHTML = `${isSeries(m) ? `<div class="wl-row"><span class="wl-l">Сезоны</span>
-      <div class="stepper"><button data-ss="-1" title="Меньше" ${ss ? '' : 'disabled'}>−</button><b>${ss}</b><button data-ss="1" title="Больше">+</button></div>
-      <span class="wl-h">${plural(ss, 'сезон посмотрен', 'сезона посмотрено', 'сезонов посмотрено')}</span>
+      <div class="stepper"><button data-ss="-1" title="Меньше" ${ss ? '' : 'disabled'}>−</button><b>${ss}${sm ? `<em class="st-max">/${sm.count}</em>` : ''}</b><button data-ss="1" title="Больше" ${sm && ss >= sm.count ? 'disabled' : ''}>+</button></div>
+      <span class="wl-h">${plural(ss, 'сезон посмотрен', 'сезона посмотрено', 'сезонов посмотрено')}${sm && !ss ? ` (всего ${sm.count})` : ''}</span>
       <label class="switch"><input type="checkbox" data-done ${r.done ? 'checked' : ''}><span class="tr"></span>Досмотрел до конца</label></div>` : ''}
     <div class="wl-row"><span class="wl-l">Просмотры</span>
       <div class="wl-views">${views.length ? views.map(v => `<span class="vchip">${dayFmt(v)}<button data-vdel="${v}" title="Убрать">✕</button></span>`).join('') : '<span class="wl-h">ещё не отмечали</span>'}</div>
@@ -1350,7 +1487,12 @@ function paintWatchLog(m) {
     ${views.length > 1 ? `<div class="wl-h wl-re">↻ Пересмотрено ${views.length - 1} ${plural(views.length - 1, 'раз', 'раза', 'раз')}</div>` : ''}`;
 
   const done = msg => { const rr = R(m.id); if (rr) touch(rr); paintWatchLog(m); const c = cards.get(m.id); if (c) badges(c, m); if (msg) toast(msg); };
-  $$('[data-ss]', box).forEach(b => b.onclick = () => { const rr = getR(m.id); rr.seasons = Math.max(0, (rr.seasons || 0) + +b.dataset.ss); done(); });
+  $$('[data-ss]', box).forEach(b => b.onclick = () => {
+    const rr = getR(m.id);
+    const next = Math.max(0, (rr.seasons || 0) + +b.dataset.ss);
+    rr.seasons = sm && +b.dataset.ss > 0 ? Math.min(sm.count, next) : next;
+    done();
+  });
   const dn = $('[data-done]', box);
   if (dn) dn.onchange = () => { getR(m.id).done = dn.checked; done(dn.checked ? '✓ Сериал досмотрен' : ''); };
   const add = k => {
@@ -1368,11 +1510,57 @@ function paintWatchLog(m) {
   });
 }
 
+let activeSeason = null, flushDetailNote = null;
+function targetRating(m, seasonNum, create = false) {
+  if (seasonNum == null) return create ? getR(m.id) : R(m.id);
+  const rr = create ? getR(m.id) : R(m.id);
+  if (!rr) return null;
+  const k = String(seasonNum);
+  if (!create) return rr.seasonRatings ? rr.seasonRatings[k] : null;
+  if (!rr.seasonRatings) rr.seasonRatings = {};
+  return rr.seasonRatings[k] || (rr.seasonRatings[k] = { scores: {}, manual: 0, comment: '' });
+}
+
+function paintSeasonBadges(m) {
+  const box = $('.d-seasons', detail);
+  if (!box) return;
+  const r = R(m.id);
+  $$('.s-card', box).forEach(card => {
+    const sn = card.dataset.sPick;
+    const sr = r && r.seasonRatings && r.seasonRatings[sn];
+    const sc = seasonOverall(sr);
+    const slot = $('.s-sc-slot', card);
+    if (!slot) return;
+    if (sc >= 0) {
+      const t = TIERS[tierIdx(sc)];
+      slot.innerHTML = `<div class="score" style="--t1:${t.c1};--t2:${t.c2}" title="${t.name}">${fmt(sc)}</div>`;
+    } else slot.innerHTML = '';
+    card.classList.toggle('on', activeSeason != null && +sn === activeSeason);
+  });
+  const allBtn = $('.ds-all', box), allSc = $('.ds-all-sc', box);
+  if (allSc) {
+    const own = ratingOwnScore(r), savg = seasonAvg(r), sc = own >= 0 ? own : savg;
+    if (sc >= 0) {
+      const t = TIERS[tierIdx(sc)];
+      allSc.textContent = (own < 0 ? 'ср. ' : '') + fmt(sc);
+      allSc.style.setProperty('--t1', t.c1);
+      allSc.classList.add('on');
+    } else {
+      allSc.textContent = '';
+      allSc.classList.remove('on');
+    }
+  }
+  if (allBtn) allBtn.classList.toggle('on', activeSeason == null);
+}
+
 function openDetail(m, from) {
   if (!m) return;
+  if (flushDetailNote) { flushDetailNote(); flushDetailNote = null; }
   S.cur = m;
+  activeSeason = null;
   const r = R(m.id);
   const idx = S.list.indexOf(m);
+  const subHtml = detailSubHTML(m);
   detail.innerHTML = `
     <div class="backdrop"><div class="art" style="background-image:url('${purl(m)}')"></div></div>
     ${idx > 0 ? '<button class="navbtn prev" title="Предыдущий (←)">‹</button>' : ''}
@@ -1384,7 +1572,7 @@ function openDetail(m, from) {
           <div class="d-poster">${posterHTML(m, false)}</div>
           <div class="d-mhead">
             <div class="d-title">${esc(m.title)}</div>
-            <div class="d-sub">${m.orig && m.orig !== m.title ? esc(m.orig) + ' · ' : ''}${m.year || ''}${m.min ? ' · ' + runTxt(m) : ''}${imdbTag(m)}</div>
+            <div class="d-sub">${subHtml}</div>
           </div>
           <div class="d-actions">
             <button class="btn heart" data-act="fav"></button>
@@ -1400,7 +1588,7 @@ function openDetail(m, from) {
         </div>
         <div class="d-right">
           <div class="d-title">${esc(m.title)}</div>
-          <div class="d-sub">${m.orig && m.orig !== m.title ? esc(m.orig) + ' · ' : ''}${m.year || ''}${m.min ? ' · ' + runTxt(m) : ''}${imdbTag(m)}</div>
+          <div class="d-sub">${subHtml}</div>
           <div class="d-chips">${m.genres.map(g => `<span>${esc(g)}</span>`).join('')}</div>
           ${moodsOf(m).length ? `<div class="d-moods">${moodsOf(m).filter(id => MOOD[id]).slice(0, 5).map(id => `<button data-mood="${id}" style="--c1:${MOOD[id].c1};--c2:${MOOD[id].c2}" title="Открыть подборку">${MOOD[id].e} ${esc(MOOD[id].name)}</button>`).join('')}</div>` : ''}
           <dl class="d-info">
@@ -1412,10 +1600,14 @@ function openDetail(m, from) {
           <div class="where"><span class="where-l">Где смотреть</span>${watchLinks(m)}</div>
           <div class="where"><span class="where-l">Трейлер</span>${trailerLinks(m)}</div>
           <div class="wlog"></div>
+          ${seasonsSectionHTML(m)}
           <div class="rate">
             <div>
-              <h3>Ваша оценка</h3>
-              <div class="hint">${touchUI ? 'Нажмите на деление — поставить балл · повторное нажатие — убрать' : 'Клик — поставить балл · повторный клик или правая кнопка — убрать'}</div>
+              <div class="rate-head">
+                <h3 id="rateTitle">Ваша оценка</h3>
+                <button type="button" class="btn sm ghost hidden" id="rateWholeBtn">← Весь сериал</button>
+              </div>
+              <div class="hint" id="rateHint">${touchUI ? 'Нажмите на деление — поставить балл · повторное нажатие — убрать' : 'Клик — поставить балл · повторный клик или правая кнопка — убрать'}</div>
               ${CRIT.map(c => critRow(c, c)).join('')}
               <label class="switch"><input type="checkbox" id="manualSw"><span class="tr"></span>Поставить общую оценку вручную</label>
               ${critRow('Общая', 'manual')}
@@ -1442,10 +1634,27 @@ function openDetail(m, from) {
       </div>
     </div>`;
 
+  const sw = $('#manualSw', detail), manualRow = $('.crit.manual', detail);
+  const notesTa = $('.notes textarea', detail), notesLbl = $('.notes label', detail);
+  let noteDirty = false, noteTimer = null;
+  const flushNote = () => {
+    clearTimeout(noteTimer);
+    if (!noteDirty) return;
+    noteDirty = false;
+    const val = notesTa.value;
+    const existing = targetRating(m, activeSeason, false);
+    if (!existing && !val.trim()) return;
+    const rootR = getR(m.id);
+    const tr = targetRating(m, activeSeason, true);
+    if ((tr.comment || '') === val) return;
+    tr.comment = val;
+    touch(rootR);
+  };
+  flushDetailNote = flushNote;
+
   $$('.crit', detail).forEach(row => {
     const key = row.dataset.key;
-    const val = () => { const rr = R(m.id); return !rr ? 0 : key === 'manual' ? (rr.manual || 0) : ((rr.scores || {})[key] || 0); };
-    paintRow(row, val());
+    const val = () => { const tr = targetRating(m, activeSeason, false); return !tr ? 0 : key === 'manual' ? (tr.manual || 0) : ((tr.scores || {})[key] || 0); };
     const pips = $('.pips', row);
     pips.addEventListener('mousemove', e => { const p = e.target.closest('.pip'); if (p) paintRow(row, val(), +p.dataset.v); });
     pips.addEventListener('mouseleave', () => paintRow(row, val()));
@@ -1463,18 +1672,75 @@ function openDetail(m, from) {
     pips.addEventListener('contextmenu', e => { e.preventDefault(); setScore(m, key, 0); paintRow(row, val()); syncManual(); });
   });
 
-  const sw = $('#manualSw', detail), manualRow = $('.crit.manual', detail);
-  sw.checked = !!(r && r.manual > 0);
-  manualRow.classList.toggle('off', !sw.checked);
   sw.onchange = () => {
-    const rr = getR(m.id);
-    rr.manual = sw.checked ? Math.max(1, Math.round(autoAvg(rr) > 0 ? autoAvg(rr) : 7)) : 0;
+    const rootR = getR(m.id);
+    const tr = targetRating(m, activeSeason, true);
+    tr.manual = sw.checked ? Math.max(1, Math.round(autoAvg(tr) > 0 ? autoAvg(tr) : 7)) : 0;
     manualRow.classList.toggle('off', !sw.checked);
-    paintRow(manualRow, rr.manual);
-    touch(rr); refreshScore(m);
+    paintRow(manualRow, tr.manual);
+    touch(rootR); refreshScore(m);
   };
 
-  $('textarea', detail).addEventListener('input', debounce(e => { const rr = getR(m.id); rr.comment = e.target.value; touch(rr); }, 400));
+  notesTa.addEventListener('input', () => {
+    noteDirty = true;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(flushNote, 400);
+  });
+
+  const selectTarget = (nextSeason, initial = false) => {
+    if (!initial) flushNote();
+    activeSeason = nextSeason;
+    const tr = targetRating(m, activeSeason, false);
+    const sm = seriesMeta(m);
+    const sObj = activeSeason != null && sm ? sm.list.find(s => s.n === activeSeason) : null;
+    const titleEl = $('#rateTitle', detail), hintEl = $('#rateHint', detail), wholeBtn = $('#rateWholeBtn', detail);
+    const baseHint = touchUI ? 'Нажмите на деление — поставить балл · повторное нажатие — убрать' : 'Клик — поставить балл · повторный клик или правая кнопка — убрать';
+    if (activeSeason == null) {
+      titleEl.textContent = sm ? 'Оценка сериала' : 'Ваша оценка';
+      const rCur = R(m.id);
+      if (sm && ratingOwnScore(rCur) < 0 && seasonAvg(rCur) >= 0) {
+        hintEl.textContent = 'Общая оценка считается как среднее по оценённым сезонам. Вы можете выбрать сезон выше или оценить весь сериал здесь.';
+      } else if (sm && ratingOwnScore(rCur) >= 0) {
+        hintEl.textContent = 'Оценка выставлена на весь сериал — оценки отдельных сезонов её не меняют. ' + baseHint;
+      } else {
+        hintEl.textContent = baseHint;
+      }
+      if (wholeBtn) wholeBtn.classList.add('hidden');
+      if (notesLbl) notesLbl.textContent = 'Заметки';
+    } else {
+      titleEl.innerHTML = `Оценка · Сезон ${activeSeason}` + (sObj ? `<span class="rate-smeta">${sObj.ep} ${plural(sObj.ep, 'серия', 'серии', 'серий')}${sObj.year ? ' · ' + sObj.year : ''}</span>` : '');
+      hintEl.textContent = baseHint;
+      if (wholeBtn) wholeBtn.classList.remove('hidden');
+      if (notesLbl) notesLbl.textContent = `Заметки · Сезон ${activeSeason}`;
+    }
+    $$('.crit', detail).forEach(row => {
+      const key = row.dataset.key;
+      const v = !tr ? 0 : key === 'manual' ? (tr.manual || 0) : ((tr.scores || {})[key] || 0);
+      paintRow(row, v);
+    });
+    sw.checked = !!(tr && tr.manual > 0);
+    manualRow.classList.toggle('off', !sw.checked);
+    noteDirty = false;
+    notesTa.value = tr ? (tr.comment || '') : '';
+    paintSeasonBadges(m);
+    refreshScore(m, initial);
+  };
+
+  $$('[data-s-pick]', detail).forEach(b => b.onclick = () => {
+    const v = b.dataset.sPick === 'all' ? null : +b.dataset.sPick;
+    selectTarget(v);
+    if (v != null) {
+      const rateEl = $('.rate', detail);
+      const rect = rateEl.getBoundingClientRect();
+      if (rect.top > innerHeight * 0.72 || rect.bottom < 0) {
+        rateEl.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'nearest' });
+      }
+    }
+  });
+  const wholeBtn = $('#rateWholeBtn', detail);
+  if (wholeBtn) wholeBtn.onclick = () => selectTarget(null);
+  rowNav($('.ds-row', detail));
+
   $('.x', detail).onclick = closeDetail;
   $('.backdrop', detail).onclick = closeDetail;
   const prev = $('.navbtn.prev', detail), next = $('.navbtn.next', detail);
@@ -1488,7 +1754,7 @@ function openDetail(m, from) {
   paintWatchLog(m);
 
   updateHeart(m);
-  refreshScore(m, true);
+  selectTarget(null, true);
   setAccent(colors[m.id] || null);
   if (!detail.classList.contains('open')) {
     detail.classList.add('open');
@@ -1501,12 +1767,14 @@ function openDetail(m, from) {
 function initials(name) { return name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase(); }
 
 function closeDetail() {
+  if (flushDetailNote) { flushDetailNote(); flushDetailNote = null; }
   const sheet = $('.sheet', detail), card = S.cur && cards.get(S.cur.id);
   const t = sheet && card && card.isConnected && flyFrom(sheet, $('.poster', card));
   if (t) sheet.animate([{ transform: 'none', opacity: 1 }, { opacity: 1, offset: .55 }, { transform: t, opacity: 0 }], { duration: 420, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' });
   detail.classList.remove('open');
   document.body.style.overflow = '';
   S.cur = null;
+  activeSeason = null;
   setAccent(null);
   // в открытой коллекции фильм могли убрать или добавить — сетку обновляем после закрытия, а не во время листания
   if (S.view === 'coll' && curColl()) render();
@@ -1536,19 +1804,26 @@ function paintRow(row, value, preview) {
 }
 
 function setScore(m, key, v) {
-  const r = getR(m.id);
-  if (key === 'manual') r.manual = v;
-  else if (v > 0) r.scores[key] = v;
-  else delete r.scores[key];
-  touch(r);
+  const rootR = getR(m.id);
+  const tr = targetRating(m, activeSeason, true);
+  if (key === 'manual') tr.manual = v;
+  else if (v > 0) tr.scores[key] = v;
+  else delete tr.scores[key];
+  touch(rootR);
   refreshScore(m);
 }
 
 let shownScore = -1;
 function refreshScore(m, initial) {
-  const s = ov(m);
+  const rCur = R(m.id);
+  const s = activeSeason == null ? overall(rCur) : seasonOverall(targetRating(m, activeSeason, false));
   const ring = $('.ring', detail), name = $('.tier-name', detail);
-  const num = $('.num b', ring), prg = $('.prg', ring);
+  const num = $('.num b', ring), prg = $('.prg', ring), ringSub = $('.num small', ring);
+  if (ringSub) {
+    ringSub.textContent = activeSeason == null
+      ? (ratingOwnScore(rCur) < 0 && seasonAvg(rCur) >= 0 ? 'среднее по сезонам' : 'общая оценка')
+      : `оценка сезона ${activeSeason}`;
+  }
   const ti = s >= 0 ? tierIdx(s) : -1;
   const t = ti >= 0 ? TIERS[ti] : null;
   ring.style.setProperty('--t1', t ? t.c1 : '#555');
@@ -1573,6 +1848,7 @@ function refreshScore(m, initial) {
     marker.style.opacity = 1;
   } else marker.style.opacity = 0;
 
+  paintSeasonBadges(m);
   const card = cards.get(m.id);
   if (card) badges(card, m);
   updatePills();
@@ -1731,6 +2007,58 @@ async function wikiPlot(title) {
   } catch { return ''; }
 }
 
+async function fetchSeriesSeasons(imdb) {
+  if (!imdb) return [];
+  const today = dayKey();
+  const getTO = async (u) => {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 4500);
+    try { const r = await fetch(u, { signal: ac.signal }); return r.ok ? await r.json() : null; }
+    catch { return null; } finally { clearTimeout(t); }
+  };
+  try {
+    const sh = await getTO(`https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(imdb)}`);
+    if (sh && sh.id) {
+      const full = await getTO(`https://api.tvmaze.com/shows/${sh.id}?embed[]=seasons&embed[]=episodes`);
+      const emb = full && full._embedded;
+      if (emb && Array.isArray(emb.seasons)) {
+        const epCnt = {};
+        (emb.episodes || []).forEach(e => {
+          if (e.season > 0 && (!e.airdate || e.airdate <= today)) epCnt[e.season] = (epCnt[e.season] || 0) + 1;
+        });
+        const out = [];
+        emb.seasons.forEach(s => {
+          if (!s.number || s.number < 1) return;
+          const ep = epCnt[s.number] || (s.premiereDate && s.premiereDate <= today ? (s.episodeOrder || 0) : 0);
+          if (ep <= 0) return;
+          const item = { n: s.number, ep };
+          if (s.premiereDate && /^\d{4}/.test(s.premiereDate)) item.year = +s.premiereDate.slice(0, 4);
+          const img = (s.image && (s.image.original || s.image.medium)) || '';
+          if (/^https:\/\//.test(img)) item.url = img;
+          out.push(item);
+        });
+        if (out.length) return out;
+      }
+    }
+  } catch { }
+  try {
+    const cm = await getTO(`https://v3-cinemeta.strem.io/meta/series/${encodeURIComponent(imdb)}.json`);
+    const vids = cm && cm.meta && cm.meta.videos;
+    if (Array.isArray(vids)) {
+      const epCnt = {}, yrs = {};
+      vids.forEach(v => {
+        if (!v.season || v.season < 1) return;
+        const rd = (v.released || v.firstAired || '').slice(0, 10);
+        if (rd && rd > today) return;
+        epCnt[v.season] = (epCnt[v.season] || 0) + 1;
+        if (rd && !yrs[v.season]) yrs[v.season] = +rd.slice(0, 4);
+      });
+      return Object.keys(epCnt).map(Number).sort((a, b) => a - b)
+        .map(n => ({ n, ep: epCnt[n], ...(yrs[n] ? { year: yrs[n] } : {}) }));
+    }
+  } catch { }
+  return [];
+}
+
 async function filmFromLink(raw) {
   const p = parseLink(raw);
   if (!p) return null;
@@ -1761,6 +2089,8 @@ async function filmFromLink(raw) {
   const origT = vals('P1476').find(v => v.language !== 'ru');
   const sl = e.sitelinks || {};
   const imdb = vals('P345')[0], kp = vals('P2603')[0], okko = vals('P14727')[0], ivi = vals('P11682')[0];
+  const finalImdb = (p.keep && p.keep.imdbId) || imdb;
+  const seasons = series && finalImdb ? await fetchSeriesSeasons(finalImdb) : [];
   return {
     title: ru || en || '', orig: origT ? origT.text : (en || ''), year: years.length ? Math.min(...years) : 0,
     director: L(dirs).join(', '), actors: L(cast), genres: [...(series ? ['Сериал'] : []), ...g],
@@ -1768,7 +2098,7 @@ async function filmFromLink(raw) {
     desc: sl.ruwiki ? await wikiPlot(sl.ruwiki.title) : '',
     // ссылки на просмотр и данные для поиска постера; ссылка, которую вставили, важнее
     keep: { ...(imdb && { imdbId: imdb }), ...(kp && { kp }), ...(okko && { okko: 'movie/' + okko }), ...(ivi && { ivi }),
-      ...(sl.enwiki && { wiki: sl.enwiki.title }), ...(p.keep || {}) },
+      ...(sl.enwiki && { wiki: sl.enwiki.title }), ...(seasons.length && { seasons }), ...(p.keep || {}) },
   };
 }
 
@@ -1917,7 +2247,7 @@ function renderStats() {
     </div></div>`;
 
   html += `<div class="panel span2" style="animation-delay:300ms"><h3>Средние баллы по критериям</h3>${CRIT.map(c => {
-    const vals = rated.map(x => (x.r.scores || {})[c]).filter(v => v > 0);
+    const vals = rated.map(x => effectiveScores(x.r)[c]).filter(v => v > 0);
     const a = vals.length ? vals.reduce((p, q) => p + q, 0) / vals.length : 0;
     return bar(c, a, 10, a ? TIERS[tierIdx(a)] : { c1: '#555', c2: '#333' }, a ? a.toFixed(1) : '—');
   }).join('')}</div>`;
@@ -2295,7 +2625,7 @@ function yearSlides(y) {
 
   if (rated.length) {
     const avg = rated.reduce((a, x) => a + x.s, 0) / rated.length;
-    const crit = CRIT.map(c => { const v = rated.map(x => (R(x.m.id).scores || {})[c]).filter(Boolean); return [c, v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0]; }).sort((a, b) => b[1] - a[1]);
+    const crit = CRIT.map(c => { const v = rated.map(x => effectiveScores(R(x.m.id))[c]).filter(Boolean); return [c, v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0]; }).sort((a, b) => b[1] - a[1]);
     const type = avg >= 8 ? ['🌟', 'Восторженный зритель', 'Вы умеете находить лучшее в каждом фильме']
       : avg >= 7 ? ['🍿', 'Ценитель', 'Вы выбираете хорошее кино и знаете, чего хотите']
       : avg >= 5.5 ? ['🧐', 'Вдумчивый критик', 'Вас трудно впечатлить, но если получилось — это настоящее кино']
@@ -2423,7 +2753,7 @@ function achCtx() {
 const ACH = [
   { id: 'first', icon: '🎬', name: 'Первые шаги', desc: 'Оцените {n:фильм,фильма,фильмов}', lv: [1, 50, 100], v: c => c.rated.length },
   { id: 'critic', icon: '🏆', name: 'Кинокритик', desc: 'Оцените {n} фильмов', lv: [150, 300, 500], v: c => c.rated.length },
-  { id: 'perfect', icon: '🎯', name: 'Перфекционист', desc: '{n:фильм,фильма,фильмов} по всем 7 критериям', lv: [1, 10, 50], v: c => c.rs.filter(r => CRIT.every(k => (r.scores || {})[k] > 0)).length },
+  { id: 'perfect', icon: '🎯', name: 'Перфекционист', desc: '{n:фильм,фильма,фильмов} по всем 7 критериям', lv: [1, 10, 50], v: c => c.rs.filter(r => CRIT.every(k => (r.scores || {})[k] > 0) || (r.seasonRatings && Object.values(r.seasonRatings).some(sr => CRIT.every(k => (sr.scores || {})[k] > 0)))).length },
   { id: 'generous', icon: '💎', name: 'Щедрая душа', desc: '{n} фильмов на «Отлично»', lv: [5, 20, 50], v: c => c.by(m => ov(m) >= 9) },
   { id: 'harsh', icon: '🗑️', name: 'Строгий критик', desc: '{n:фильм,фильма,фильмов} с оценкой «Провал»', lv: [1, 5, 15], v: c => c.by(m => ov(m) < 3) },
   { id: 'genres', icon: '🧭', name: 'Всеядный зритель', desc: 'Фильмы {n} разных жанров', lv: [6, 12, 18], v: c => new Set(c.rated.flatMap(m => m.genres)).size },
@@ -2448,7 +2778,7 @@ const ACH = [
   { id: 'world', icon: '🌍', name: 'Кругосветка', desc: 'Фильмы из {n:страны,стран,стран}', lv: [5, 15, 30], v: c => new Set(c.rated.flatMap(m => m.country || [])).size },
   { id: 'tourney', icon: '🥊', name: 'Главный судья', desc: 'Проведите {n:турнир,турнира,турниров} фильмов', lv: [1, 5, 15], v: () => gstat.tourn },
   { id: 'eye', icon: '👁️', name: 'Зоркий глаз', desc: 'Угадайте {n:кадр,кадра,кадров} из 10 за одну игру', lv: [5, 8, 10], v: () => gstat.quizRight },
-  { id: 'notes', icon: '✍️', name: 'Летописец', desc: 'Заметки к {n} фильмам', lv: [5, 20, 50], v: c => c.rs.filter(r => (r.comment || '').trim()).length },
+  { id: 'notes', icon: '✍️', name: 'Летописец', desc: 'Заметки к {n} фильмам', lv: [5, 20, 50], v: c => c.rs.filter(r => (r.comment || '').trim() || (r.seasonRatings && Object.values(r.seasonRatings).some(sr => (sr.comment || '').trim()))).length },
 ];
 const LV_NAME = ['', 'Бронза', 'Серебро', 'Золото'];
 const plural = (n, one, few, many) => { const a = n % 100, b = n % 10; return a >= 11 && a <= 14 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many; };
@@ -3969,7 +4299,7 @@ async function drawCard(m) {
   x.fillText(t ? 'общая оценка' : 'откройте фильм и поставьте баллы', cx + rad + 40, cy + 44);
 
   // оценки по критериям
-  const sc = (r && r.scores) || {};
+  const sc = effectiveScores(r);
   let cyy = 790;
   x.font = `800 30px ${F}`; x.fillStyle = '#ffffff'; x.letterSpacing = '-.5px';
   x.fillText('Оценки по критериям', 80, cyy);
