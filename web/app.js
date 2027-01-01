@@ -904,7 +904,9 @@ function render() {
   const stats = S.view === 'stats', rating = S.view === 'rating', coll = S.view === 'coll' ? curColl() : null, collList = S.view === 'coll' && !coll;
   const noGrid = stats || rating || collList;
   const searching = !!S.q;
-  document.body.className = 'v-' + S.view + (document.body.classList.contains('cols3') ? ' cols3' : '');
+  document.body.className = 'v-' + S.view + (searching ? ' searching' : '') + (document.body.classList.contains('cols3') ? ' cols3' : '');
+  const topEl = $('.top');
+  if (topEl) topEl.classList.toggle('scrolled', window.scrollY > (S.view === 'all' && !searching ? 30 : 4));
   const mood = S.view === 'all' && S.mood ? MOOD[S.mood] : null;
   $('#sectTitle').textContent = coll ? coll.name : mood ? `${mood.e} ${mood.name}` : (S.view === 'all' && searching ? 'Поиск' : VIEW_TITLES[S.view]);
   paintListSeg();
@@ -6814,7 +6816,7 @@ async function init() {
     requestAnimationFrame(() => {
       scrollTick = false;
       const y = window.scrollY, sy = Math.min(y, 700);
-      top.classList.toggle('scrolled', y > 30);
+      top.classList.toggle('scrolled', y > (S.view === 'all' && !S.q ? 30 : 4));
       // параллакс пересчитываем, только пока баннер виден и значение меняется
       if (!calm && sy !== lastSy) { lastSy = sy; hero.style.setProperty('--sy', sy); }
     });

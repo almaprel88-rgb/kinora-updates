@@ -612,8 +612,8 @@ textarea:focus, .field input:focus { border-color: rgba(139, 123, 255, .6); box-
 @keyframes toastIn { from { opacity: 0; transform: translateY(20px) scale(.9); } }
 .toast.out { opacity: 0; transform: translateY(8px); transition: all .3s var(--ease); }
 
-/* в статистике баннера нет — отступ под шапку */
-body:not(.v-all) .main { padding-top: 84px; }
+/* в статистике и при поиске баннера нет — отступ под шапку */
+body:not(.v-all) .main, body.searching .main { padding-top: 84px; }
 
 @media (max-width: 1200px) {
   :root { --pad: 28px; }
@@ -1140,7 +1140,7 @@ body:not(.v-all) .main { padding-top: 84px; }
   body:not(.v-all) .main { padding-top: calc(66px + var(--sat)); }
   /* на телефоне большая карусель вверху съедала экран — каталог начинается сразу с «Для вас» */
   .hero { display: none !important; }
-  body.v-all .main { padding-top: calc(60px + var(--sat)); }
+  body.v-all .main, body.v-all.searching .main { padding-top: calc(60px + var(--sat)); }
 
   /* окна — во весь экран */
   .modal { place-items: stretch; }
