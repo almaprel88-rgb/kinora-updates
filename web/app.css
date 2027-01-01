@@ -633,9 +633,8 @@ body:not(.v-all) .main, body.searching .main { padding-top: 84px; }
   .tabs button { padding: 0 10px; }
   .search, .search:focus-within { width: auto; flex: 1; }
   #addBtn { padding: 0 12px; font-size: 0; gap: 0; }
-  .hero-poster { display: none; }
+  .hero-poster { width: 145px; margin: 0 0 0 auto; }
   .hero { height: 460px; }
-  .counter { display: none; }
 }
 
 /* ---------- плавные анимации ---------- */
@@ -1112,8 +1111,9 @@ body:not(.v-all) .main, body.searching .main { padding-top: 84px; }
   .hero-dots { bottom: 20px; gap: 10px; }
   .hero-dots span { width: 34px; }
 
-  /* фильтры: у сортировки на телефоне только значок */
-  #sortLabel { display: none; }
+  /* фильтры: показываем название выбранной сортировки */
+  .m-bar #sortDd .dd-btn { width: 100%; justify-content: center; gap: 6px; padding: 0 10px; }
+  #sortLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px; }
   .dd-btn { padding: 0 10px; }
   .genres-wrap { margin-top: 10px; gap: 12px; padding-bottom: 14px; }
   .genres-box::after { width: 40px; }
@@ -1137,10 +1137,8 @@ body:not(.v-all) .main, body.searching .main { padding-top: 84px; }
   .flags i { width: 22px; height: 22px; font-size: 11px; }
   .empty { padding: 60px 16px 80px; }
 
-  body:not(.v-all) .main { padding-top: calc(66px + var(--sat)); }
-  /* на телефоне большая карусель вверху съедала экран — каталог начинается сразу с «Для вас» */
-  .hero { display: none !important; }
-  body.v-all .main, body.v-all.searching .main { padding-top: calc(60px + var(--sat)); }
+  body:not(.v-all) .main, body.v-all.searching .main { padding-top: calc(64px + var(--sat)); }
+  body.v-all:not(.searching) .main { padding-top: 0; }
 
   /* окна — во весь экран */
   .modal { place-items: stretch; }
@@ -1163,7 +1161,7 @@ body:not(.v-all) .main, body.searching .main { padding-top: 84px; }
   .d-desc { font-size: 14.5px; }
   .rate { margin-top: 22px; padding: 18px 14px; gap: 22px; }
   .rate h3 { font-size: 20px; }
-  .pip { height: 32px; }
+  .pip { height: 36px; font-size: 12px; }
   .qi .tip { width: min(270px, calc(100vw - 60px)); }
   .ring { width: 150px; height: 150px; }
   .ring .num b { font-size: 46px; }
@@ -1294,7 +1292,8 @@ body:not(.v-all) .main, body.searching .main { padding-top: 84px; }
   /* на телефоне у невыбранной страны остаётся только значок глобуса */
   #countryDd:not(.set) #countryLabel { display: none; }
   #countryLabel { max-width: 84px; }
-  .sect-head { flex-wrap: wrap; row-gap: 10px; }
+  .sect-head { flex-wrap: wrap; gap: 8px 10px; }
+  .sect-head .counter { font-size: 11.5px; }
 }
 
 /* фильма нет ни в одном из известных кинотеатров */
@@ -1545,7 +1544,7 @@ body:not(.v-all) .main, body.searching .main { padding-top: 84px; }
   #filters .tb-row > .dd { flex: 1 1 0; }
   #filters .genres-wrap { margin-top: 18px; padding-bottom: 6px; border-bottom: 0; }
   .m-done { display: flex; position: sticky; bottom: 0; width: 100%; height: 48px; margin-top: 16px; font-size: 15px; }
-  #resetF { display: none !important; }
+  .sect-head #resetF { order: 6; }
 
   /* меню «Ещё» */
   .msheet { display: block; position: fixed; inset: 0; z-index: 90; pointer-events: none; }
@@ -1563,6 +1562,8 @@ body:not(.v-all) .main, body.searching .main { padding-top: 84px; }
   .msheet-in button:active { background: var(--card2); }
   .msheet-in svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
   .msheet-in small { display: block; margin-top: 2px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+  :root:not([data-theme="light"]) #moreSheet .i-moon { display: none; }
+  :root[data-theme="light"] #moreSheet .i-sun { display: none; }
 }
 
 /* ---------- плашка «Обновление готово» ---------- */
@@ -1580,7 +1581,7 @@ body:not(.v-all) .main, body.searching .main { padding-top: 84px; }
 @media (max-width: 1000px) { .upd-bar { bottom: calc(80px + var(--sab)); } }
 
 /* ---------- телефон: компактный баннер, шапка окна фильма, 2/3 постера в ряд ---------- */
-.d-mhead, .pmore, .dens-btn { display: none; }
+.d-mhead, .pmore, .dens-btn, .d-mnav { display: none; }
 .dens-btn { flex: none; place-items: center; width: 34px; height: 34px; margin-left: auto; align-self: center; border-radius: 10px; color: var(--muted); border: 1px solid var(--line2); }
 .dens-btn svg { width: 18px; height: 18px; }
 .dens-btn .d3, body.cols3 .dens-btn .d2 { display: none; }
@@ -1589,14 +1590,27 @@ body.cols3 .dens-btn .d3 { display: block; }
 :root[data-theme="light"] .msheet-in { box-shadow: 0 -20px 50px -16px rgba(24, 28, 70, .3); }
 :root[data-theme="light"] .msheet-scrim { background: rgba(24, 28, 70, .28); }
 @media (max-width: 640px) {
-  /* баннер ниже: без описания, первый ряд постеров виден сразу */
-  .hero { height: calc(292px + var(--sat)); }
-  .hero-in { padding-bottom: 50px; }
-  .hero h1 { margin: 8px 0 6px; --hs: 27px; -webkit-line-clamp: 2; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+  /* компактный баннер «В центре внимания» с постером и свайпом */
+  .hero { height: calc(268px + var(--sat)); }
+  .hero-in { gap: 14px; padding: calc(68px + var(--sat)) var(--pad) 44px; align-items: flex-end; }
+  .hero-text { min-width: 0; }
+  .hero-poster { display: block; width: 84px; margin: 0; align-self: flex-end; animation: none; }
+  .hero-poster .poster { border-radius: 10px; transform: none; }
+  .hero h1 { margin: 6px 0 5px; --hs: 23px; -webkit-line-clamp: 2; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
   .hero p { display: none; }
-  .hero .meta { margin-bottom: 14px; }
-  .hero .acts .btn { height: 38px; padding: 0 16px; font-size: 13.5px; }
-  .hero-dots { bottom: 16px; }
+  .hero .eyebrow { font-size: 10px; letter-spacing: .16em; }
+  .hero .eyebrow::before { width: 18px; }
+  .hero .meta { margin-bottom: 12px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hero .acts { flex-wrap: wrap; gap: 8px; }
+  .hero .acts .btn { height: 32px; padding: 0 11px; font-size: 12px; }
+  .hero-dots { bottom: 14px; gap: 10px; }
+  .hero-dots span { width: 30px; }
+
+  .d-mnav {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line);
+  }
+  .d-mnav span { font-size: 12.5px; font-weight: 600; color: var(--dim); font-variant-numeric: tabular-nums; }
 
   /* окно фильма: постер слева, название справа, кнопки под ними */
   .d-left { display: grid; grid-template-columns: 118px 1fr; align-items: center; gap: 16px; padding: calc(56px + var(--sat)) var(--pad) 18px; }

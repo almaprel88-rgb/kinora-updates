@@ -440,9 +440,10 @@ function newColl(name, desc = '', ids = []) {
 // пути относительные: страница лежит в web/, рядом папки data/ и posters/ — так работает и в приложении, и на любом хостинге
 // новые постеры в обновление не входят (иначе оно слишком большое) — если на устройстве постера нет,
 // он берётся с сервера обновлений, и дальше этот фильм сразу грузится оттуда
-let remoteBase = null;
+let remoteBase = null, mirrorBase = null;
 const remoteIds = new Set(load('kc_remote', []));
 const remoteUrl = id => remoteBase + 'posters/' + encodeURIComponent(id) + '.jpg';
+const mirrorUrl = id => mirrorBase + 'posters/' + encodeURIComponent(id) + '.jpg';
 const keepRemote = debounce(() => keep('kc_remote', [...remoteIds]), 1500);
 // свои фильмы на сервере обновлений не лежат — их постер всегда только на устройстве
 const isRemote = m => !!remoteBase && !m.custom && remoteIds.has(m.id) && !localPosters[m.id];
@@ -503,12 +504,18 @@ document.addEventListener('error', e => {
   const img = e.target;
   if (img.tagName !== 'IMG' || !img.closest('.poster')) return;
   const id = img.dataset.id;
-  // своего файла нет — пробуем сервер обновлений (один раз)
+  // своего файла нет — пробуем сервер обновлений, а при сбое — зеркало
   if (id && remoteBase && !img.dataset.remote && !localPosters[id] && !id.startsWith('my_')) {
     img.dataset.remote = '1';
     remoteIds.add(id); keepRemote();
     img.crossOrigin = 'anonymous';
     img.src = remoteUrl(id);
+    return;
+  }
+  if (id && img.dataset.remote === '1' && mirrorBase && mirrorBase !== remoteBase && !location.href.startsWith(mirrorBase)) {
+    img.dataset.remote = '2';
+    img.crossOrigin = 'anonymous';
+    img.src = mirrorUrl(id);
     return;
   }
   // запасной постер (например, основной постер сериала, если у сезона нет отдельного)
@@ -839,7 +846,15 @@ function showHero(i) {
   bg.style.backgroundImage = `url('${purl(m)}')`;
   if (remoteBase && !isRemote(m)) {
     const t = new Image();
-    t.onerror = () => { remoteIds.add(m.id); keepRemote(); bg.style.backgroundImage = `url('${remoteUrl(m.id)}')`; };
+    t.onerror = () => {
+      remoteIds.add(m.id); keepRemote();
+      bg.style.backgroundImage = `url('${remoteUrl(m.id)}')`;
+      if (mirrorBase && mirrorBase !== remoteBase && !location.href.startsWith(mirrorBase)) {
+        const m2 = new Image();
+        m2.onerror = () => { bg.style.backgroundImage = `url('${mirrorUrl(m.id)}')`; };
+        m2.src = remoteUrl(m.id);
+      }
+    };
     t.src = purl(m);
   }
   hero.prepend(bg);
@@ -1224,9 +1239,15 @@ function syncMobileFilters() {
   $('#mFiltDone').textContent = S.list.length ? `Показать ${S.list.length} ${plural(S.list.length, 'фильм', 'фильма', 'фильмов')}` : 'Ничего не нашлось';
 }
 
-// меню «Ещё»: добавить фильм, тема, экскурсия
+// меню «Ещё»: игры, добавить фильм, тема, настройки
 const moreSheet = $('#moreSheet');
-$('#moreBtn').onclick = () => moreSheet.classList.add('open');
+const syncMoreTheme = () => {
+  const light = document.documentElement.dataset.theme === 'light';
+  const t = $('#mThemeT', moreSheet), s = $('#mThemeS', moreSheet);
+  if (t) t.textContent = light ? 'Тёмная тема' : 'Светлая тема';
+  if (s) s.textContent = light ? 'Сейчас включена светлая' : 'Сейчас включена тёмная';
+};
+$('#moreBtn').onclick = () => { syncMoreTheme(); moreSheet.classList.add('open'); };
 moreSheet.addEventListener('click', e => {
   const b = e.target.closest('[data-more]');
   if (!b && !e.target.closest('.msheet-scrim')) return;
@@ -1234,6 +1255,7 @@ moreSheet.addEventListener('click', e => {
   if (!b) return;
   if (b.dataset.more === 'games') openGames();
   else if (b.dataset.more === 'add') openEditor(null);
+  else if (b.dataset.more === 'theme') setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light', e);
   else if (b.dataset.more === 'settings') openSettings();
 });
 
@@ -1892,6 +1914,11 @@ function openDetail(m, from) {
           </div>
           <div class="notes"><label>Заметки</label><textarea placeholder="Что запомнилось, с кем смотрели, что пересмотреть…">${esc(r ? r.comment : '')}</textarea></div>
           ${similarHTML(m)}
+          ${idx >= 0 && S.list.length > 1 ? `<div class="d-mnav">
+            <button type="button" class="btn sm ghost" data-mnav="-1" ${idx <= 0 ? 'disabled' : ''}>‹ Предыдущий</button>
+            <span>${idx + 1} / ${S.list.length}</span>
+            <button type="button" class="btn sm ghost" data-mnav="1" ${idx >= S.list.length - 1 ? 'disabled' : ''}>Следующий ›</button>
+          </div>` : ''}
         </div>
       </div>
     </div>`;
@@ -2011,6 +2038,7 @@ function openDetail(m, from) {
   const prev = $('.navbtn.prev', detail), next = $('.navbtn.next', detail);
   if (prev) prev.onclick = () => step(-1);
   if (next) next.onclick = () => step(1);
+  $$('[data-mnav]', detail).forEach(b => b.onclick = () => step(+b.dataset.mnav));
   $$('[data-act]', detail).forEach(b => b.onclick = () => action(m, b.dataset.act, b));
   const trBtn = $('[data-tr-play]', detail);
   if (trBtn) trBtn.onclick = () => openTrailer(m);
@@ -3726,9 +3754,12 @@ function renderSettings() {
   });
   $('[data-s="tour"]', body).onclick = () => { closeSettings(); startTour(); };
   if (host || droid) {
+    const baseMoviesCount = S.movies.filter(x => !x.custom).length;
+    const verEl = $('#updVerNote', body);
+    if (verEl) verEl.textContent = `Фильмов в каталоге: ${baseMoviesCount.toLocaleString('ru-RU')}`;
     fetch(host ? '../data/manifest.json' : '../manifest.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(m => {
       const el = $('#updVerNote', body);
-      if (el) el.textContent = m && m.version ? `Установлена версия сборки: v${m.version}` : 'Версия сборки не указана';
+      if (el) el.textContent = (m && m.version ? `Установлена версия сборки: v${m.version} · ` : '') + `фильмов в каталоге: ${baseMoviesCount.toLocaleString('ru-RU')}`;
     }).catch(() => { });
     const chk = $('#updCheckBtn', body), rel = $('#updReloadBtn', body);
     if (rel) rel.onclick = () => location.reload();
@@ -3739,12 +3770,12 @@ function renderSettings() {
         chk.disabled = false; chk.textContent = '🔄 Проверить обновления';
         if (!res.error) toast('✅ Установлена последняя версия');
       } else if (droid && droid.checkUpdate) {
-        window.kinoraUpdNone = () => {
-          chk.disabled = false; chk.textContent = '🔄 Проверить обновления';
-          toast('✅ Установлена последняя версия');
-        };
+        const doneChk = () => { if (chk.isConnected) { chk.disabled = false; chk.textContent = '🔄 Проверить обновления'; } };
+        window.kinoraUpdNone = () => { doneChk(); toast('✅ Установлена последняя версия'); };
+        window.kinoraUpdError = () => { doneChk(); toast('⚠ Не удалось проверить обновление — проверьте интернет', 'warn'); };
+        window.kinoraUpdBusy = () => { doneChk(); toast('⬇ Обновление уже скачивается…'); };
         droid.checkUpdate();
-        setTimeout(() => { if (chk.isConnected && chk.disabled) { chk.disabled = false; chk.textContent = '🔄 Проверить обновления'; } }, 6000);
+        setTimeout(() => { if (chk.isConnected && chk.disabled) doneChk(); }, 12000);
       }
     };
   }
@@ -4748,8 +4779,15 @@ const ours = m => isRussian(m) || isSoviet(m);
 const frameSrc = m => '../frames/' + encodeURIComponent(m.id) + '.jpg';
 async function loadFrame(m) {
   const img = await loadAnyImg(frameSrc(m));
-  if (img || !remoteBase) return img;
-  return loadAnyImg(remoteBase + 'frames/' + encodeURIComponent(m.id) + '.jpg');
+  if (img) return img;
+  if (remoteBase) {
+    const r = await loadAnyImg(remoteBase + 'frames/' + encodeURIComponent(m.id) + '.jpg');
+    if (r) return r;
+  }
+  if (mirrorBase && mirrorBase !== remoteBase && !location.href.startsWith(mirrorBase)) {
+    return loadAnyImg(mirrorBase + 'frames/' + encodeURIComponent(m.id) + '.jpg');
+  }
+  return null;
 }
 // миниатюры кадров (data-fr): фон ставится, когда стало понятно, откуда кадр загрузился
 const paintFrames = root => $$('[data-fr]', root).forEach(el => loadFrame(byId(el.dataset.fr)).then(img => { if (img) el.style.backgroundImage = `url('${img.src}')`; }));
@@ -5326,8 +5364,10 @@ function setTheme(theme, ev) {
 }
 // цвет строки состояния телефона — в тон теме
 function syncThemeColor() {
+  const light = document.documentElement.dataset.theme === 'light';
   const meta = $('meta[name="theme-color"]');
-  if (meta) meta.content = document.documentElement.dataset.theme === 'light' ? '#f4f5fb' : '#09090f';
+  if (meta) meta.content = light ? '#f4f5fb' : '#09090f';
+  if (typeof droid !== 'undefined' && droid && droid.setTheme) droid.setTheme(light);
 }
 document.documentElement.dataset.theme = load('kc_theme', 'dark');
 syncThemeColor();
@@ -6752,6 +6792,7 @@ async function init() {
   // адрес сервера обновлений — оттуда подгружаются постеры, которых нет на устройстве
   const upd = await get('../data/update.json', null);
   remoteBase = upd && upd.base ? upd.base.replace(/\/?$/, '/') : null;
+  mirrorBase = (upd && upd.mirror ? upd.mirror : 'https://kinora.185-70-184-64.sslip.io/').replace(/\/?$/, '/');
   let custom = host ? await get('../data/my_movies.json', []) : load('kc_custom', []);
   S.ratings = host ? await get('../data/ratings.json', {}) : load('kc_ratings', {});
   const fileColls = host ? await get('../data/collections.json', null) : null;
@@ -6805,9 +6846,22 @@ async function init() {
   }).observe($('#tabs'));
   pickHero();
   showHero(0);
+  const hero = $('#hero');
+  (() => {
+    let hx0 = 0, hy0 = 0, hOk = false;
+    hero.addEventListener('touchstart', e => {
+      const t = e.touches[0];
+      hx0 = t.clientX; hy0 = t.clientY;
+      hOk = e.touches.length === 1 && !e.target.closest('button, a');
+    }, { passive: true });
+    hero.addEventListener('touchend', e => {
+      if (!hOk) return;
+      const t = e.changedTouches[0], dx = t.clientX - hx0, dy = t.clientY - hy0;
+      if (Math.abs(dx) > 55 && Math.abs(dy) < Math.abs(dx) * .6) showHero(heroIdx + (dx < 0 ? 1 : -1));
+    }, { passive: true });
+  })();
   const top = $('.top');
   // параллакс баннера: фон и текст уходят вверх с разной скоростью
-  const hero = $('#hero');
   let scrollTick = false, lastSy = -1;
   window.addEventListener('scroll', () => {
     fillGrid();
