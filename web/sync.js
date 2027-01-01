@@ -251,6 +251,7 @@
   // вернулись из Telegram (на iPhone страница могла восстановиться из кэша или получить фокус без перезагрузки)
   ['pageshow', 'focus'].forEach(ev => window.addEventListener(ev, () => { if (!tgOn() && !auth() && pending()) { stopPoll(); startPoll(); } }));
 
+  const profileMem = new Map();
   async function leaderboard() {
     if (!API) return { data: null, cached: false, offline: false, noServer: true };
     const a = auth();
@@ -263,9 +264,24 @@
       return { data: c ? c.data : null, cached: !!c, cachedAt: c ? c.at : 0, offline: true };
     }
   }
+  async function profile(id, force = false) {
+    if (!API) return { data: null, offline: false, noServer: true };
+    const a = auth(), acc = account();
+    const key = `${id}:${acc ? acc.uid : ''}`;
+    const hit = !force && profileMem.get(key);
+    if (hit && Date.now() - hit.at < 45000) return { data: hit.data, offline: false, cached: true };
+    try {
+      const res = await post('profile', { ...(a || {}), id });
+      if (res && res.ok) profileMem.set(key, { at: Date.now(), data: res });
+      return { data: res, offline: false };
+    } catch {
+      return { data: hit ? hit.data : null, cached: !!hit, offline: true };
+    }
+  }
 
   window.KinoraSync = {
-    html, wire, login, sync, leaderboard,
+    html, wire, login, sync, leaderboard, profile,
+    clearProfile(id) { if (id) { for (const k of profileMem.keys()) if (k.startsWith(id + ':')) profileMem.delete(k); } else profileMem.clear(); },
     // app.js вызывает после каждого сохранения оценок, своих фильмов и коллекций
     dirty() { if (!applying) schedule(); },
     // после загрузки данных при запуске

@@ -807,6 +807,7 @@ function paintMoods() {
 // при выборе настроения сортировка сама становится «Под настроение», при сбросе — возвращается прежняя
 let sortBeforeMood = null;
 function setMood(id, scroll) {
+  if (id) closeProfile();
   if (id && !S.mood) sortBeforeMood = S.sort;
   S.mood = id;
   if (id) S.sort = 'mood';
@@ -1281,6 +1282,7 @@ function moveTabInd() {
 // фильмография: все фильмы человека из каталога, остальные фильтры сбрасываются, чтобы ничего не спряталось
 function showPerson(name) {
   closeDetail();
+  closeProfile();
   Object.assign(S, { person: name, mood: null, q: '', genre: null, tier: 'any', imdbMin: 0, country: null, y1: S.yMin, y2: S.yMax });
   if (S.sort === 'mood') { S.sort = sortBeforeMood && sortBeforeMood !== 'mood' ? sortBeforeMood : 'title'; buildSort(); }
   $('#q').value = '';
@@ -2036,13 +2038,14 @@ function closeDetail() {
   const t = sheet && card && card.isConnected && flyFrom(sheet, $('.poster', card));
   if (t) sheet.animate([{ transform: 'none', opacity: 1 }, { opacity: 1, offset: .55 }, { transform: t, opacity: 0 }], { duration: 420, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' });
   detail.classList.remove('open');
-  document.body.style.overflow = '';
+  if (!profileM || !profileM.classList.contains('open')) document.body.style.overflow = '';
   S.cur = null;
   activeSeason = null;
   setAccent(null);
   // в открытой коллекции фильм могли убрать или добавить — сетку обновляем после закрытия, а не во время листания
   if (S.view === 'coll' && curColl()) render();
   else if (S.view === 'all' && recsDirty) renderRecs();
+  if (profileM && profileM.classList.contains('open')) refreshProfileView();
 }
 
 function step(d) {
@@ -2623,6 +2626,18 @@ function mostSeenDirs(delay) {
 
 /* ================= рейтинг пользователей ================= */
 let lbCache = null, lbBusy = false;
+const profileM = $('#profile');
+const PF_PAGE = 60;
+const PF_SORTS = [
+  ['score-desc', 'Сначала высокие'],
+  ['recent', 'Недавно оценённые'],
+  ['score-asc', 'Сначала низкие'],
+  ['diff-asc', 'Сначала совпадения'],
+  ['diff-desc', 'Где больше спорим'],
+  ['title', 'По названию'],
+];
+let profState = null, profReq = 0;
+
 function rtInitial(name) {
   const s = String(name || 'К').trim();
   return esc((s[0] || 'К').toUpperCase());
@@ -2630,6 +2645,515 @@ function rtInitial(name) {
 function rtUserHtml(u, isMe) {
   return `<div class="rt-name"><span>${esc(u.name)}</span>${u.admin ? '<b class="rt-adm-tag" title="Администратор Kinora">👑 Админ</b>' : ''}${isMe ? '<b class="rt-me-tag">Вы</b>' : ''}${u.plus ? '<span class="rt-plus" title="Kinora+">⭐</span>' : ''}</div>`;
 }
+function rtPodClass(rank) {
+  return rank === 1 ? ' p1' : rank === 2 ? ' p2' : rank === 3 ? ' p3' : '';
+}
+function pfFormatDate(at) {
+  if (!at) return '';
+  const ts = Date.parse(at);
+  if (isNaN(ts)) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  return d.getFullYear() === now.getFullYear()
+    ? d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+    : d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function closeProfile() {
+  if (!profileM || !profileM.classList.contains('open')) return;
+  profReq++;
+  profileM.classList.remove('open');
+  if (!detail.classList.contains('open')) document.body.style.overflow = '';
+  profState = null;
+}
+
+function enrichProfileItems(rawItems) {
+  const map = new Map(S.movies.map(m => [m.id, m]));
+  return (rawItems || []).map(it => {
+    const cat = map.get(it.id) || null;
+    const cm = !cat && it.m ? { id: it.id, ...it.m, genres: Array.isArray(it.m.genres) ? it.m.genres : [], actors: [], custom: true } : null;
+    const movie = cat || cm;
+    const title = movie ? movie.title : String(it.id || 'Фильм');
+    const orig = movie && movie.orig && movie.orig !== title ? movie.orig : '';
+    const year = movie && movie.year ? movie.year : 0;
+    const genres = movie && Array.isArray(movie.genres) ? movie.genres : [];
+    const director = movie && movie.director ? movie.director : '';
+    return {
+      ...it,
+      movie,
+      isCatalog: !!cat,
+      title,
+      orig,
+      year,
+      genres,
+      director,
+      hay: norm([title, orig, year, director, ...genres].join(' ')),
+      myScore: cat ? ov(cat) : -1,
+    };
+  });
+}
+
+function recomputeProfileOverlap() {
+  if (!profState || !profState.items) return;
+  for (const it of profState.items) {
+    it.myScore = it.isCatalog && it.movie ? ov(it.movie) : -1;
+  }
+}
+
+function pfFilteredItems() {
+  if (!profState || !profState.items) return [];
+  const { items, q, filter, tier, genre, sort, user } = profState;
+  const qn = norm(q);
+  const words = qn ? qn.split(' ') : [];
+  const out = items.filter(it => {
+    if (filter === 'fav' && !it.fav) return false;
+    if (filter === 'common' && (user.me || it.myScore < 0)) return false;
+    if (tier >= 0 && tierIdx(it.s) !== tier) return false;
+    if (genre && !it.genres.includes(genre)) return false;
+    if (words.length && !words.every(w => it.hay.includes(w))) return false;
+    return true;
+  });
+  out.sort((a, b) => {
+    if (sort === 'score-asc') return a.s - b.s || (b.at || '').localeCompare(a.at || '') || a.title.localeCompare(b.title, 'ru');
+    if (sort === 'recent') return (b.at || '').localeCompare(a.at || '') || b.s - a.s || a.title.localeCompare(b.title, 'ru');
+    if (sort === 'title') return a.title.localeCompare(b.title, 'ru') || b.s - a.s;
+    if (sort === 'diff-asc' || sort === 'diff-desc') {
+      const ac = a.myScore >= 0, bc = b.myScore >= 0;
+      if (ac !== bc) return ac ? -1 : 1;
+      if (ac && bc) {
+        const da = Math.abs(a.s - a.myScore), db = Math.abs(b.s - b.myScore);
+        if (da !== db) return sort === 'diff-asc' ? da - db : db - da;
+      }
+      return b.s - a.s;
+    }
+    return b.s - a.s || (b.at || '').localeCompare(a.at || '') || a.title.localeCompare(b.title, 'ru');
+  });
+  return out;
+}
+
+function pfItemHTML(it, isMe) {
+  const t = TIERS[tierIdx(it.s)];
+  const poster = it.isCatalog && it.movie
+    ? posterHTML(it.movie, false)
+    : `<div class="poster" style="--h:${hue(it.title)}"><div class="ph">${esc(it.title)}</div></div>`;
+  const meta = [
+    it.year || '',
+    it.genres.slice(0, 2).join(', '),
+    it.director || '',
+    it.sr ? `${it.sr} сез.` : '',
+    pfFormatDate(it.at),
+  ].filter(Boolean).map(esc).join(' · ');
+
+  let cmpHtml = '';
+  if (!isMe && it.myScore >= 0) {
+    const abs = Math.abs(it.s - it.myScore);
+    const cls = abs <= 0.8 ? 'match' : abs <= 2.2 ? 'close' : 'clash';
+    const dlt = abs < 0.05 ? '=' : (it.s > it.myScore ? '−' : '+') + abs.toFixed(1);
+    cmpHtml = `<div class="pf-my ${cls}" title="Ваша оценка">Вы: <b>${fmt(it.myScore)}</b><span>${dlt === '=' ? 'совп.' : dlt}</span></div>`;
+  }
+
+  const hasSc = it.sc && Object.keys(it.sc).length > 0;
+  const openCrit = profState && profState.expandedIds.has(it.id);
+  const critList = hasSc ? CRIT.filter(k => it.sc[k] > 0).map(k => {
+    const v = it.sc[k], ct = TIERS[tierIdx(v)];
+    return `<div class="pf-cr" style="--c1:${ct.c1}"><span>${esc(k)}</span><b>${v}</b></div>`;
+  }).join('') : '';
+
+  return `<div class="pf-item${it.isCatalog ? ' cat' : ''}" data-pf-id="${esc(it.id)}" role="button" tabindex="0">
+    <div class="pf-p">${poster}</div>
+    <div class="pf-mid">
+      <div class="pf-ttl"><span>${esc(it.title)}</span>${!it.isCatalog ? '<b class="pf-ctag">свой</b>' : ''}</div>
+      ${it.orig ? `<div class="pf-orig">${esc(it.orig)}</div>` : ''}
+      ${meta ? `<div class="pf-meta">${meta}</div>` : ''}
+      ${hasSc ? `<div class="pf-cr-row"><button type="button" class="pf-crit-btn${openCrit ? ' on' : ''}" data-pf-crit="${esc(it.id)}" aria-expanded="${openCrit}">По критериям ▾</button></div>
+        <div class="pf-crit-box${openCrit ? '' : ' hidden'}">${critList}</div>` : ''}
+    </div>
+    <div class="pf-right">
+      <div class="pf-sc-row">
+        ${it.fav ? '<span class="pf-fav" title="В избранном у пользователя">♥</span>' : ''}
+        <div class="pf-sc" style="--t1:${t.c1}">${fmt(it.s)}</div>
+      </div>
+      ${cmpHtml}
+    </div>
+  </div>`;
+}
+
+function wireProfileItems(root, items) {
+  const catalogList = items.filter(x => x.isCatalog && x.movie).map(x => x.movie);
+  const byPfId = new Map(items.map(x => [x.id, x]));
+  $$('.pf-item', root).forEach(row => {
+    const id = row.dataset.pfId;
+    const it = byPfId.get(id);
+    if (!it) return;
+    const critBtn = $('[data-pf-crit]', row);
+    if (critBtn) critBtn.onclick = ev => {
+      ev.stopPropagation();
+      const box = $('.pf-crit-box', row);
+      if (!box) return;
+      const hidden = box.classList.toggle('hidden');
+      critBtn.classList.toggle('on', !hidden);
+      critBtn.setAttribute('aria-expanded', String(!hidden));
+      if (!hidden) profState.expandedIds.add(id); else profState.expandedIds.delete(id);
+    };
+    const openRow = () => {
+      if (it.isCatalog && it.movie) {
+        S.list = catalogList;
+        openDetail(it.movie, $('.poster', row));
+      } else if (critBtn) {
+        critBtn.click();
+      } else {
+        toast('Этот фильм пользователь добавил вручную — его нет в общем каталоге');
+      }
+    };
+    row.onclick = e => { if (!e.target.closest('[data-pf-crit]')) openRow(); };
+    row.onkeydown = e => {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('[data-pf-crit]')) {
+        e.preventDefault();
+        openRow();
+      }
+    };
+  });
+}
+
+function renderProfileListOnly() {
+  if (!profState) return;
+  const listEl = $('#pfList', profileM);
+  const cntEl = $('#pfCnt', profileM);
+  const moreWrap = $('#pfMoreWrap', profileM);
+  if (!listEl) return;
+
+  const filtered = pfFilteredItems();
+  const total = profState.items.length;
+  const hasFilter = !!(profState.q.trim() || profState.filter !== 'all' || profState.tier >= 0 || profState.genre);
+
+  if (cntEl) {
+    cntEl.innerHTML = hasFilter
+      ? `Показано <b>${filtered.length}</b> из ${total}`
+      : `Оценено <b>${total}</b> ${plural(total, 'фильм', 'фильма', 'фильмов')}`;
+  }
+  const rst = $('#pfResetF', profileM);
+  if (rst) rst.classList.toggle('hidden', !hasFilter);
+
+  if (!filtered.length) {
+    listEl.innerHTML = `<div class="pf-empty"><b>Ничего не нашлось</b><span>Попробуйте изменить запрос или сбросить фильтры</span>
+      ${hasFilter ? '<button type="button" class="btn sm" id="pfEmptyReset">Сбросить фильтры</button>' : ''}</div>`;
+    if (moreWrap) moreWrap.innerHTML = '';
+    const eb = $('#pfEmptyReset', listEl);
+    if (eb) eb.onclick = resetProfileFilters;
+    return;
+  }
+
+  const slice = filtered.slice(0, profState.shown);
+  listEl.innerHTML = slice.map(it => pfItemHTML(it, profState.user.me)).join('');
+  wireProfileItems(listEl, filtered);
+  updateProfileMore(filtered, moreWrap);
+}
+
+function updateProfileMore(filtered, moreWrap) {
+  if (!moreWrap) return;
+  const left = filtered.length - profState.shown;
+  if (left <= 0) { moreWrap.innerHTML = ''; return; }
+  const stepN = Math.min(PF_PAGE, left);
+  moreWrap.innerHTML = `<button type="button" class="btn sm ghost" id="pfMoreBtn">Показать ещё ${stepN} (осталось ${left})</button>`;
+  $('#pfMoreBtn', moreWrap).onclick = () => appendProfileMore();
+}
+
+function appendProfileMore() {
+  if (!profState) return;
+  const listEl = $('#pfList', profileM);
+  const moreWrap = $('#pfMoreWrap', profileM);
+  if (!listEl) return;
+  const filtered = pfFilteredItems();
+  if (profState.shown >= filtered.length) return;
+  const next = filtered.slice(profState.shown, profState.shown + PF_PAGE);
+  profState.shown += next.length;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = next.map(it => pfItemHTML(it, profState.user.me)).join('');
+  wireProfileItems(tmp, filtered);
+  listEl.append(...tmp.childNodes);
+  updateProfileMore(filtered, moreWrap);
+}
+
+function resetProfileFilters() {
+  if (!profState) return;
+  profState.q = '';
+  profState.filter = 'all';
+  profState.tier = -1;
+  profState.genre = null;
+  profState.shown = PF_PAGE;
+  renderProfileContent();
+}
+
+function renderProfileHeaderHtml(u, items, common) {
+  const medals = ['🥇', '🥈', '🥉'];
+  const rankLbl = u.rank <= 3 ? `${medals[u.rank - 1]} ${u.rank} место` : `#${u.rank} в рейтинге`;
+  const podCls = rtPodClass(u.rank);
+  const stats = [
+    `${u.rated} ${plural(u.rated, 'фильм', 'фильма', 'фильмов')}`,
+    `ср. оценка ${u.avg ? u.avg.toFixed(1) : '—'}`,
+    u.favs ? `♥ ${u.favs}` : '',
+    u.custom ? `+${u.custom} своих` : '',
+  ].filter(Boolean).join(' · ');
+
+  let compatHtml = '';
+  if (items) {
+    if (u.me) {
+      compatHtml = '<div class="pf-compat self"><small>Ваш публичный профиль</small><span>Заметки и «Смотреть позже» видны только вам</span></div>';
+    } else if (common.length > 0) {
+      const meanDiff = common.reduce((a, x) => a + Math.abs(x.s - x.myScore), 0) / common.length;
+      const pct = Math.round(Math.max(5, Math.min(100, 100 - meanDiff * 15)));
+      const label = common.length < 3
+        ? `по ${common.length} ${plural(common.length, 'общему', 'общим', 'общим')}`
+        : pct >= 85 ? 'Киноблизнецы'
+        : pct >= 70 ? 'Близкий вкус'
+        : pct >= 50 ? 'Есть о чём поспорить'
+        : 'Разные взгляды';
+      const tone = pct >= 75 ? 'high' : pct >= 50 ? 'mid' : 'low';
+      compatHtml = `<button type="button" class="pf-compat ${tone}${profState.filter === 'common' ? ' active' : ''}" id="pfCompatBtn" title="Показать общие фильмы">
+        <div class="pf-cp-v"><b>${pct}%</b><small>совпадение</small></div>
+        <div class="pf-cp-t"><strong>${label}</strong><span>${common.length} ${plural(common.length, 'общий фильм', 'общих фильма', 'общих фильмов')}</span></div>
+      </button>`;
+    } else {
+      const myCount = S.movies.filter(m => ov(m) >= 0).length;
+      compatHtml = myCount > 0
+        ? '<div class="pf-compat none"><small>Совпадение вкусов</small><span>Пока нет общих оценённых фильмов</span></div>'
+        : '<div class="pf-compat none"><small>Совпадение вкусов</small><span>Оцените фильмы у себя, чтобы сравнить</span></div>';
+    }
+  }
+
+  return `<div class="pf-head">
+    <div class="pf-av${podCls}">${rtInitial(u.name)}</div>
+    <div class="pf-id">
+      <div class="pf-rk-pill${podCls}">${rankLbl}</div>
+      ${rtUserHtml(u, u.me)}
+      <div class="pf-stats">${stats}</div>
+    </div>
+    ${compatHtml}
+  </div>`;
+}
+
+function renderProfileContent() {
+  if (!profState || !profileM) return;
+  const sheet = $('.sheet', profileM);
+  const body = $('.pf-body', profileM);
+  if (!body) return;
+  const prevScroll = sheet ? sheet.scrollTop : 0;
+  const { user: u, items } = profState;
+  const common = items.filter(x => x.myScore >= 0);
+  const favCount = items.filter(x => x.fav).length;
+
+  const tierCounts = TIERS.map((_, i) => items.filter(x => tierIdx(x.s) === i).length);
+  const tBar = `<div class="pf-tbar">${TIERS.map((t, i) => tierCounts[i]
+    ? `<i style="width:${(tierCounts[i] / items.length * 100).toFixed(2)}%;background:${t.c1}" title="${t.name}: ${tierCounts[i]}"></i>` : '').join('')}</div>`;
+  const tLegs = `<div class="pf-tlegs">${TIERS.map((t, i) => tierCounts[i]
+    ? `<button type="button" class="pf-tleg${profState.tier === i ? ' on' : ''}" data-pf-tier="${i}" style="--c1:${t.c1}"><i></i><span>${t.name}</span><b>${tierCounts[i]}</b></button>`
+    : '').join('')}</div>`;
+
+  const byGenre = {};
+  for (const it of items) {
+    for (const g of new Set(it.genres)) {
+      if (!byGenre[g]) byGenre[g] = { sum: 0, n: 0 };
+      byGenre[g].sum += it.s;
+      byGenre[g].n += 1;
+    }
+  }
+  const allGenres = Object.entries(byGenre).map(([g, d]) => ({
+    g, n: d.n, avg: d.sum / d.n, r: (d.sum + (u.avg || 7) * 2) / (d.n + 2),
+  }));
+  const prefGenres = allGenres.filter(x => x.n >= 2);
+  const topGenres = (prefGenres.length >= 3 ? prefGenres : allGenres)
+    .sort((a, b) => b.r - a.r || b.n - a.n).slice(0, 6);
+
+  const genreHtml = topGenres.length ? `<div class="pf-gbox">
+    <div class="pf-slbl">Любимые жанры</div>
+    <div class="pf-genres">${topGenres.map(x => `<button type="button" class="pf-gchip${profState.genre === x.g ? ' on' : ''}" data-pf-genre="${esc(x.g)}">
+      <span>${esc(x.g)}</span><b>${x.avg.toFixed(1)}</b><small>${x.n}</small></button>`).join('')}</div>
+  </div>` : '';
+
+  const sortOpts = PF_SORTS.filter(([k]) => (k !== 'diff-asc' && k !== 'diff-desc') || (!u.me && common.length > 0));
+  if (!sortOpts.some(([k]) => k === profState.sort)) profState.sort = 'score-desc';
+
+  body.innerHTML = `${renderProfileHeaderHtml(u, items, common)}
+    <div class="pf-taste">
+      <div class="pf-tbox">
+        <div class="pf-slbl">Оценки по категориям</div>
+        ${tBar}${tLegs}
+      </div>
+      ${genreHtml}
+    </div>
+    <div class="pf-ctrl">
+      <label class="pf-search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="pfSearch" type="search" value="${esc(profState.q)}" placeholder="Фильм, режиссёр, год…" autocomplete="off" spellcheck="false">
+        <button type="button" class="search-clear${profState.q ? '' : ' hidden'}" id="pfSearchClr" title="Очистить">✕</button>
+      </label>
+      <div class="pf-filters">
+        <button type="button" class="pf-fbtn${profState.filter === 'all' ? ' on' : ''}" data-pf-f="all">Все <small>${items.length}</small></button>
+        ${favCount ? `<button type="button" class="pf-fbtn${profState.filter === 'fav' ? ' on' : ''}" data-pf-f="fav">♥ Избранное <small>${favCount}</small></button>` : ''}
+        ${!u.me && common.length ? `<button type="button" class="pf-fbtn${profState.filter === 'common' ? ' on' : ''}" data-pf-f="common">🤝 Общие <small>${common.length}</small></button>` : ''}
+      </div>
+      <select class="pf-sel" id="pfSort" aria-label="Сортировка">${sortOpts.map(([k, lbl]) => `<option value="${k}"${profState.sort === k ? ' selected' : ''}>${lbl}</option>`).join('')}</select>
+    </div>
+    <div class="pf-lhead"><span id="pfCnt"></span><button type="button" class="pf-rst hidden" id="pfResetF">✕ Сбросить фильтры</button></div>
+    <div class="pf-list" id="pfList"></div>
+    <div class="pf-more" id="pfMoreWrap"></div>`;
+
+  const cb = $('#pfCompatBtn', body);
+  if (cb) cb.onclick = () => {
+    profState.filter = profState.filter === 'common' ? 'all' : 'common';
+    profState.shown = PF_PAGE;
+    renderProfileContent();
+  };
+  $$('[data-pf-tier]', body).forEach(b => b.onclick = () => {
+    const t = +b.dataset.pfTier;
+    profState.tier = profState.tier === t ? -1 : t;
+    profState.shown = PF_PAGE;
+    renderProfileContent();
+  });
+  $$('[data-pf-genre]', body).forEach(b => b.onclick = () => {
+    const g = b.dataset.pfGenre;
+    profState.genre = profState.genre === g ? null : g;
+    profState.shown = PF_PAGE;
+    renderProfileContent();
+  });
+  $$('[data-pf-f]', body).forEach(b => b.onclick = () => {
+    profState.filter = b.dataset.pfF;
+    profState.shown = PF_PAGE;
+    renderProfileContent();
+  });
+  const sortSel = $('#pfSort', body);
+  if (sortSel) sortSel.onchange = () => {
+    profState.sort = sortSel.value;
+    profState.shown = PF_PAGE;
+    renderProfileListOnly();
+  };
+  const rst = $('#pfResetF', body);
+  if (rst) rst.onclick = resetProfileFilters;
+
+  const searchIn = $('#pfSearch', body), searchClr = $('#pfSearchClr', body);
+  if (searchIn) {
+    const onSearch = debounce(() => {
+      profState.q = searchIn.value;
+      profState.shown = PF_PAGE;
+      renderProfileListOnly();
+    }, 120);
+    searchIn.oninput = () => {
+      if (searchClr) searchClr.classList.toggle('hidden', !searchIn.value);
+      onSearch();
+    };
+    searchIn.onkeydown = e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        profState.q = searchIn.value;
+        profState.shown = PF_PAGE;
+        renderProfileListOnly();
+        if (touchUI) searchIn.blur();
+      }
+    };
+  }
+  if (searchClr) searchClr.onclick = () => {
+    if (searchIn) searchIn.value = '';
+    searchClr.classList.add('hidden');
+    profState.q = '';
+    profState.shown = PF_PAGE;
+    renderProfileListOnly();
+    if (searchIn && !touchUI) searchIn.focus();
+  };
+
+  renderProfileListOnly();
+  if (sheet && prevScroll > 0) sheet.scrollTop = prevScroll;
+}
+
+function refreshProfileView() {
+  if (!profState || !profState.items) return;
+  if (profState.user && profState.user.me) {
+    for (const it of profState.items) {
+      if (!it.movie) continue;
+      const r = R(it.id), s = ov(it.movie);
+      if (s >= 0) it.s = Math.round(s * 10) / 10;
+      it.fav = !!(r && r.favorite);
+      const eff = effectiveScores(r);
+      if (Object.keys(eff).length) it.sc = eff;
+    }
+    if (profState.items.length) {
+      profState.user.avg = Math.round(profState.items.reduce((a, x) => a + x.s, 0) / profState.items.length * 10) / 10;
+      profState.user.favs = profState.items.filter(x => x.fav).length;
+    }
+  }
+  recomputeProfileOverlap();
+  renderProfileContent();
+}
+
+async function openUserProfile(stubUser, from, force = false) {
+  if (!stubUser || !stubUser.id) {
+    toast('Обновите рейтинг, чтобы открыть профиль');
+    return;
+  }
+  const req = ++profReq;
+  profState = {
+    pid: stubUser.id,
+    user: stubUser,
+    items: null,
+    q: '',
+    filter: 'all',
+    tier: -1,
+    genre: null,
+    sort: 'score-desc',
+    shown: PF_PAGE,
+    expandedIds: new Set(),
+  };
+
+  profileM.innerHTML = `<div class="backdrop"></div>
+    <div class="sheet pf-sheet">
+      <button class="x" title="Закрыть (Esc)">✕</button>
+      <div class="pf-body">
+        ${renderProfileHeaderHtml(stubUser, null, [])}
+        <div class="pf-loading">Загружаю оценки зрителя…</div>
+      </div>
+    </div>`;
+  $('.x', profileM).onclick = $('.backdrop', profileM).onclick = closeProfile;
+  const sheet = $('.sheet', profileM);
+  sheet.addEventListener('scroll', () => {
+    if (!profState || !profState.items) return;
+    if (sheet.scrollTop + sheet.clientHeight >= sheet.scrollHeight - 280) appendProfileMore();
+  }, { passive: true });
+
+  if (!profileM.classList.contains('open')) {
+    profileM.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    const t = flyFrom(sheet, from);
+    if (t) sheet.animate([{ transform: t, opacity: 0 }, { opacity: 1, offset: .3 }, { transform: 'none', opacity: 1 }], { duration: 520, easing: EASE });
+  }
+
+  let res;
+  try {
+    res = window.KinoraSync && KinoraSync.profile
+      ? await KinoraSync.profile(stubUser.id, force)
+      : { data: null, noServer: true };
+  } catch {
+    res = { data: null, offline: true };
+  }
+  if (req !== profReq || !profileM.classList.contains('open')) return;
+
+  const data = res && res.data;
+  if (!data || !data.ok) {
+    const body = $('.pf-body', profileM);
+    if (!body) return;
+    const msg = data && data.gone
+      ? 'Профиль не найден — возможно, пользователь скрыл или удалил оценки.'
+      : 'Не удалось загрузить оценки зрителя. Проверьте подключение к интернету.';
+    body.innerHTML = `${renderProfileHeaderHtml(stubUser, null, [])}
+      <div class="pf-empty"><b>${data && data.gone ? 'Профиль недоступен' : 'Нет связи с сервером'}</b><span>${msg}</span>
+        ${data && data.gone ? '' : '<button type="button" class="btn sm accent" id="pfRetryBtn">Повторить</button>'}</div>`;
+    const rb = $('#pfRetryBtn', body);
+    if (rb) rb.onclick = () => openUserProfile(stubUser, null, true);
+    return;
+  }
+
+  profState.user = data.user || stubUser;
+  profState.items = enrichProfileItems(data.items);
+  renderProfileContent();
+}
+
 async function renderRating(force = false) {
   const rt = $('#rating');
   const localRated = S.movies.filter(m => ov(m) >= 0).length;
@@ -2675,7 +3199,7 @@ async function renderRating(force = false) {
         ? `На устройстве оценено ${localRated} ${plural(localRated, 'фильм', 'фильма', 'фильмов')} — синхронизируйте оценки, чтобы появиться в таблице`
         : 'Оцените хотя бы один фильм, и вы появитесь в рейтинге зрителей';
     }
-    heroActs = `<button class="btn sm" id="rtSyncBtn">🔄 Синхронизировать</button><button class="btn sm ghost" id="rtRefBtn">Обновить</button>`;
+    heroActs = `${me && me.id ? '<button class="btn sm accent" id="rtMeBtn">Мои оценки</button>' : ''}<button class="btn sm" id="rtSyncBtn">🔄 Синхронизировать</button><button class="btn sm ghost" id="rtRefBtn">Обновить</button>`;
   } else {
     heroTitle = `У вас оценено ${localRated} ${plural(localRated, 'фильм', 'фильма', 'фильмов')}`;
     heroSub = 'Войдите через Telegram — ваши оценки сохранятся в облаке и попадут в общий рейтинг зрителей';
@@ -2692,7 +3216,7 @@ async function renderRating(force = false) {
   const medals = ['🥇', '🥈', '🥉'];
 
   const podiumHtml = top3.length ? `<div class="rt-podium">${top3.map((u, i) => `
-    <div class="rt-pod p${i + 1}${u.me ? ' me' : ''}" style="animation-delay:${i * 60}ms">
+    <button type="button" class="rt-pod p${i + 1}${u.me ? ' me' : ''}${u.id ? ' clickable' : ''}" data-pid="${esc(u.id || '')}" style="animation-delay:${i * 60}ms" title="Посмотреть оценённые фильмы">
       <div class="rt-medal">${medals[i]}</div>
       <div class="rt-av">${rtInitial(u.name)}</div>
       <div class="rt-pod-body">
@@ -2703,10 +3227,11 @@ async function renderRating(force = false) {
         <div class="rt-count">${u.rated}</div>
         <div class="rt-sub">${plural(u.rated, 'фильм', 'фильма', 'фильмов')}</div>
       </div>
-    </div>`).join('')}</div>` : '';
+      ${u.id ? '<div class="rt-pod-open">Фильмы →</div>' : ''}
+    </button>`).join('')}</div>` : '';
 
   const listHtml = rest.length ? `<div class="rt-list">${rest.map((u, i) => `
-    <div class="rt-row${u.me ? ' me' : ''}" style="animation-delay:${Math.min(i, 15) * 35}ms">
+    <button type="button" class="rt-row${u.me ? ' me' : ''}${u.id ? ' clickable' : ''}" data-pid="${esc(u.id || '')}" style="animation-delay:${Math.min(i, 15) * 35}ms" title="Посмотреть оценённые фильмы">
       <div class="rt-rk">${u.rank}</div>
       <div class="rt-av">${rtInitial(u.name)}</div>
       <div class="rt-info">
@@ -2715,22 +3240,41 @@ async function renderRating(force = false) {
         <div class="rt-meta">ср. оценка ${u.avg ? u.avg.toFixed(1) : '—'}${u.favs ? ` · ♥ ${u.favs}` : ''}${u.custom ? ` · +${u.custom} своих` : ''}</div>
       </div>
       <div class="rt-val"><b>${u.rated}</b><small>${plural(u.rated, 'фильм', 'фильма', 'фильмов')}</small></div>
-    </div>`).join('')}</div>` : '';
+      ${u.id ? '<span class="rt-chev" aria-hidden="true">›</span>' : ''}
+    </button>`).join('')}</div>` : '';
+
+  const hintHtml = list.length && list.some(u => u.id)
+    ? '<div class="rt-hint">Нажмите на профиль зрителя, чтобы посмотреть его оценки и сравнить вкусы</div>' : '';
 
   const emptyHtml = !noServer && !list.length && !(lbCache && lbCache.offline)
     ? '<div class="panel"><div class="nodata">В рейтинге пока никого нет — станьте первым, кто войдёт через Telegram и оценит фильм!</div></div>' : '';
 
-  rt.innerHTML = `<div class="rt-hero"><div class="rt-hero-t"><small>Рейтинг зрителей${totalUsers ? ` · ${totalUsers} ${plural(totalUsers, 'участник', 'участника', 'участников')}` : ''}</small><b>${heroTitle}</b><p>${heroSub}</p></div><div class="rt-hero-acts">${heroActs}</div></div>${note}${podiumHtml}${listHtml}${emptyHtml}`;
+  rt.innerHTML = `<div class="rt-hero"><div class="rt-hero-t"><small>Рейтинг зрителей${totalUsers ? ` · ${totalUsers} ${plural(totalUsers, 'участник', 'участника', 'участников')}` : ''}</small><b>${heroTitle}</b><p>${heroSub}</p></div><div class="rt-hero-acts">${heroActs}</div></div>${note}${hintHtml}${podiumHtml}${listHtml}${emptyHtml}`;
 
+  const meBtn = $('#rtMeBtn', rt);
+  if (meBtn && me) meBtn.onclick = () => openUserProfile(me);
+  $$('[data-pid]', rt).forEach(el => {
+    const pid = el.dataset.pid;
+    if (!pid) return;
+    const u = list.find(x => x.id === pid);
+    if (u) el.onclick = () => openUserProfile(u, $('.rt-av', el) || el);
+  });
   const ref = $('#rtRefBtn', rt);
-  if (ref) ref.onclick = () => renderRating(true);
+  if (ref) ref.onclick = () => { if (window.KinoraSync && KinoraSync.clearProfile) KinoraSync.clearProfile(); renderRating(true); };
   const syn = $('#rtSyncBtn', rt);
-  if (syn) syn.onclick = async () => { syn.disabled = true; await KinoraSync.sync(false); await renderRating(true); };
+  if (syn) syn.onclick = async () => { syn.disabled = true; await KinoraSync.sync(false); if (KinoraSync.clearProfile) KinoraSync.clearProfile(); await renderRating(true); };
   const log = $('#rtLoginBtn', rt);
   if (log) log.onclick = () => KinoraSync.login(rt);
   if (!syncOn && window.KinoraSync && KinoraSync.pending && KinoraSync.wire) KinoraSync.wire(rt);
 }
-window.kinoraRefreshRating = () => { lbCache = null; if (S.view === 'rating') renderRating(true); };
+window.kinoraRefreshRating = () => {
+  lbCache = null;
+  if (window.KinoraSync && KinoraSync.clearProfile) KinoraSync.clearProfile();
+  if (S.view === 'rating') renderRating(true);
+  if (profileM && profileM.classList.contains('open') && profState && profState.user && profState.user.me) {
+    openUserProfile(profState.user, null, true);
+  }
+};
 
 /* ---------- время в кино и итоги года ---------- */
 // когда смотрели: отметки «Просмотры», а без них — день первой оценки
@@ -3988,6 +4532,7 @@ function wireMap(root) {
 }
 
 function goCountry(c) {
+  closeProfile();
   Object.assign(S, { country: c, person: null });
   syncCountry();
   $('#tabs button[data-view="all"]').click();
@@ -4005,6 +4550,7 @@ const gBody = () => $('.g-body', gamesM);
 const byId = id => S.movies.find(m => m.id === id);
 
 function openGames(start) {
+  closeProfile();
   gameStop();
   gamesM.innerHTML = `<div class="backdrop"></div><div class="sheet roul games"><button class="x" title="Закрыть (Esc)">✕</button><div class="g-body"></div></div>`;
   $('.x', gamesM).onclick = $('.backdrop', gamesM).onclick = closeGames;
@@ -6130,7 +6676,8 @@ window.addEventListener('scroll', placeTour, { passive: true });
 function setupBackButton() {
   const closers = new Map([
     [trailerM, () => closeTrailer()],
-    [detail, () => closeDetail()], [roul, () => closeRoulette()], [gamesM, () => closeGames()],
+    [detail, () => closeDetail()], [profileM, () => closeProfile()],
+    [roul, () => closeRoulette()], [gamesM, () => closeGames()],
     [editor, () => editor.classList.remove('open')], [shareM, () => shareM.classList.remove('open')],
     [tourEl, () => endTour()], [$('#settings'), () => closeSettings()],
     [$('#yearM'), () => closeYear()],
@@ -6277,6 +6824,7 @@ async function init() {
     if (b.dataset.view === 'games') { if (!gamesM.classList.contains('open')) openGames(); return; }
     // игры открыты поверх каталога, а нажата другая вкладка — закрываем игры и переходим
     if (gamesM.classList.contains('open')) closeGames();
+    closeProfile();
     document.documentElement.classList.remove('nav-compact', 'tg-compact');
     $$('#tabs button').forEach(x => x.classList.toggle('on', x === b));
     moveTabInd();
@@ -6383,6 +6931,7 @@ async function init() {
       else if (editor.classList.contains('open')) editor.classList.remove('open');
       else if (roul.classList.contains('open')) closeRoulette();
       else if (detail.classList.contains('open')) closeDetail();
+      else if (profileM && profileM.classList.contains('open')) closeProfile();
       else if (typing) document.activeElement.blur();
       return;
     }
